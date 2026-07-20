@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>Deposit Slips</title>
+<style>
+  @page{size:297mm 210mm;margin:0}
+  html,body{width:297mm;margin:0;padding:0}
+  *{box-sizing:border-box}
+  body{font-family:Arial,sans-serif;font-size:6pt;background:#fff;color:#000}
+  @media print{body{background:#fff}.slip-page,.gen-slip-page{page-break-after:always;margin:10mm 8.5mm}}
+
+  /* ── Bank of Baroda ── */
+  .bob-slip-page{width:280mm;height:100mm;margin:10mm 8.5mm;page-break-after:always;overflow:hidden;font-family:sans-serif;color:#111}
+  .bob-outer{width:280mm;height:100mm;border-collapse:collapse;table-layout:fixed}
+  .bob-hl{width:86mm;height:100mm;border:1px solid #555;padding:3mm;vertical-align:top;overflow:hidden}
+  .bob-hr{width:188mm;height:100mm;border:1px solid #555;padding:3mm;vertical-align:top;overflow:hidden}
+  .bob-sep{width:4mm;text-align:center;vertical-align:middle;font-size:8pt;color:#bbb;border:none;writing-mode:vertical-lr}
+  .bob-fw{width:100%;border-collapse:collapse}
+  .bob-lbl{font-size:5.5pt;white-space:nowrap;line-height:1.4}
+  .bob-ul{border-bottom:1px solid #555}
+  .bob-ibox{border:1px solid #555;width:4.2mm;height:4.2mm;text-align:center;font-size:6pt;font-weight:bold;padding:0}
+  
+  .bob-ctbl{width:100%;border-collapse:collapse;margin:0;font-size:5.5pt}
+  .bob-ctbl th,.bob-ctbl td{border:1px solid #555;padding:.4mm;text-align:center}
+  .bob-ctbl thead th{font-weight:bold}
+  
+  .bob-dtbl{width:100%;border-collapse:collapse;font-size:5.5pt;border:1px solid #555}
+  .bob-dtbl th,.bob-dtbl td{border:1px solid #555;padding:.4mm;text-align:center}
+  .bob-dtbl thead th{font-weight:bold}
+</style></head>
+<body>
+<div class="bob-slip-page">
+  <table class="bob-outer"><tr>
+    <!-- LEFT: Counterfoil -->
+    <td class="bob-hl">
+      <div style="font-size:6pt;font-weight:bold;text-align:right">F. No. 405</div>
+      <div style="display:flex;align-items:center;margin-bottom:1.5mm;padding-bottom:.5mm">
+        <img src="./bob-logo.png" style="height:10mm;margin-right:1mm" onerror="this.style.display='none'">
+        <div style="font-size:8pt;font-weight:bold;font-style:italic">बैंक ऑफ़ बड़ौदा Bank of Baroda</div>
+        <div style="margin-left:auto;background:#333;color:#fff;font-size:4.5pt;padding:.5mm 1mm;font-weight:bold">COMMON DEPOSIT SLIP</div>
+      </div>
+      
+      <table class="bob-fw" style="margin-bottom:1.5mm">
+        <tr><td class="bob-lbl" style="width:1px;padding-right:25mm">Date:</td><td class="bob-ul">&nbsp;</td></tr>
+      </table>
+      <table class="bob-fw" style="margin-bottom:1.5mm">
+        <tr><td class="bob-lbl" style="width:1px;padding-right:10mm">Deposited in Branch</td><td class="bob-ul">&nbsp;</td></tr>
+      </table>
+      <table class="bob-fw" style="margin-bottom:1.5mm">
+        <tr>
+          <td class="bob-lbl" style="width:1px">My account is with</td><td class="bob-ul">&nbsp;</td>
+          <td class="bob-lbl" style="width:1px;padding-left:1mm">Branch</td>
+        </tr>
+      </table>
+      <table class="bob-fw" style="margin-bottom:2mm">
+        <tr><td class="bob-lbl" style="width:1px;font-weight:bold">FULL NAME</td><td class="bob-ul">Rahul Kumar Sharma</td></tr>
+      </table>
+
+      <table class="bob-fw" style="margin-bottom:1.5mm">
+        <tr>
+          <td class="bob-lbl" style="width:1px;font-weight:bold;font-size:6.5pt;padding-right:1mm">Account No.</td>
+          <td><table style="border-collapse:collapse"><tr><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td></tr></table></td>
+        </tr>
+      </table>
+      <table class="bob-fw" style="margin-bottom:2mm">
+        <tr><td class="bob-lbl" style="width:1px">Type of Account</td><td class="bob-ul">&nbsp;</td></tr>
+      </table>
+
+      <table class="bob-ctbl" style="margin-bottom:2mm">
+        <thead>
+          <tr>
+            <th style="padding:1mm;font-size:5.5pt;text-align:center">Particulars</th>
+            <th style="width:14mm;padding:1mm;text-align:center">₹</th>
+            <th style="width:6mm;padding:1mm;text-align:center">Ps.</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="height:6.2mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr><tr style="height:6.2mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr><tr style="height:6.2mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr><tr style="height:6.2mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr><tr style="height:6.2mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr><tr style="height:6.2mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+        </tbody>
+        <tfoot>
+          <tr style="height:5mm">
+            <td style="text-align:center;font-weight:bold;font-size:5.5pt;padding-right:2mm;border-bottom:2px solid #555">(Cash / Cheque) TOTAL</td>
+            <td style="border-bottom:2px solid #555">&nbsp;</td><td style="border-bottom:2px solid #555">&nbsp;</td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <table class="bob-fw" style="margin-bottom:2mm">
+        <tr><td class="bob-lbl" style="width:1px;padding-right:1mm">Total Amount (in words) Rupees</td><td class="bob-ul">Fifty Four Thousand Three Hundred Twenty Rupees and Fifty Paise Only</td></tr>
+      </table>
+      
+      <div style="font-size:5pt;margin-top:4mm;line-height:1.6">
+        Officer / Cashier / Teller :<br>
+        [CHEQUE(S) SUBJECT TO REALISATION]
+      </div>
+    </td>
+
+    <!-- SEPARATOR -->
+    <td class="bob-sep">✂</td>
+
+    <!-- RIGHT: Main Slip -->
+    <td class="bob-hr">
+      <div style="display:flex;align-items:center;margin-bottom:1.5mm">
+        <img src="./bob-logo.png" style="height:15mm;margin-right:1.5mm" onerror="this.style.display='none'">
+        <div style="font-size:12pt;font-weight:bold;font-style:italic">बैंक ऑफ़ बड़ौदा Bank of Baroda</div>
+        <div style="margin-left:auto;text-align:right">
+          <div style="font-size:6pt;font-weight:bold">F. No. 405</div>
+          <div style="background:#333;color:#fff;font-size:5pt;padding:.8mm 1.5mm;margin-top:1mm;font-weight:bold">COMMON DEPOSIT SLIP FOR SB/CD/RD/FLEXIBLE RD/CC/OD/TL/DL</div>
+        </div>
+      </div>
+
+      <table class="bob-fw" style="margin-bottom:1.5mm;margin-top:3mm">
+        <tr>
+          <td class="bob-lbl" style="width:1px;font-weight:bold">Deposited in Branch</td><td class="bob-ul" style="width:30%">&nbsp;</td>
+          <td class="bob-lbl" style="width:1px;padding-left:1mm;font-weight:bold">, My account is with</td><td class="bob-ul" style="width:30%">&nbsp;</td>
+          <td class="bob-lbl" style="width:1px;padding-left:1mm;padding-right:1mm;font-weight:bold">Branch&nbsp;&nbsp;&nbsp;Date :</td><td class="bob-ul">&nbsp;</td>
+        </tr>
+      </table>
+      <table class="bob-fw" style="margin-bottom:2.5mm">
+        <tr><td class="bob-lbl" style="width:1px;font-weight:bold">FULL NAME</td><td class="bob-ul">Rahul Kumar Sharma</td></tr>
+      </table>
+
+      <table class="bob-fw" style="margin-bottom:2mm">
+        <tr>
+          <td class="bob-lbl" style="width:1px;font-weight:bold;font-size:7pt;padding-right:2mm">Account No.</td>
+          <td><table style="border-collapse:collapse"><tr><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td><td class="bob-ibox">&nbsp;</td></tr></table></td>
+          <td class="bob-lbl" style="width:1px;padding-left:10mm;font-weight:bold">Type of Account</td>
+          <td class="bob-ul">&nbsp;</td>
+        </tr>
+      </table>
+
+      <table class="bob-dtbl">
+        <thead>
+          <tr>
+            <th colspan="4" style="background:#444;color:#fff;padding:1mm">CHEQUE DEPOSIT</th>
+            <th colspan="4" style="background:#444;color:#fff;border-left:2px solid #fff;padding:1mm">CASH DEPOSIT</th>
+          </tr>
+          <tr style="font-size:5pt">
+            <th style="width:36mm">Bank's Name & Branch</th>
+            <th style="width:18mm">Cheque No.<br>& Date</th>
+            <th style="width:16mm">₹</th>
+            <th style="width:6mm">Ps.</th>
+            
+            <th style="width:20mm;border-left:2px solid #555">Denomination</th>
+            <th style="width:14mm">Pieces</th>
+            <th style="width:16mm">₹</th>
+            <th style="width:6mm">Ps.</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="height:4.5mm">
+            <td style="text-align:left;font-size:5pt;padding-left:1mm">Bank of Baroda</td>
+            <td style="font-size:5pt">000123<br>24-10-2023</td>
+            <td style="font-weight:bold;text-align:right;padding-right:1mm">54,320.50</td>
+            <td>&nbsp;</td>
+            <td style="border-left:2px solid #555">2000 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+          </tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">500 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">200 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">100 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">50 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">20 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">10 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555">5 x</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+          <tr style="height:4.5mm"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td style="border-left:2px solid #555;text-align:center">Coins</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+        </tbody>
+        <tfoot>
+          <tr style="height:5mm">
+            <td colspan="2" style="text-align:center;font-weight:bold;font-size:6pt">TOTAL</td>
+            <td style="font-weight:bold;text-align:right;padding-right:1mm">54,320.50</td><td>&nbsp;</td>
+            <td colspan="2" style="border-left:2px solid #555;text-align:center;font-weight:bold;font-size:6pt">TOTAL</td>
+            <td>&nbsp;</td><td>&nbsp;</td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <table class="bob-fw" style="margin-top:1.5mm">
+        <tr><td class="bob-lbl" style="width:1px;font-weight:bold;padding-right:1mm">Total Amount (in words) Rupees</td><td class="bob-ul">Fifty Four Thousand Three Hundred Twenty Rupees and Fifty Paise Only</td></tr>
+      </table>
+
+      <table class="bob-fw" style="margin-top:1.5mm; border:1px solid #555">
+        <tr>
+          <td style="vertical-align:top; padding:1.5mm; width:75%">
+            <div style="font-size:5pt;margin-bottom:1.5mm;padding-bottom:1.5mm">
+              PAN (if cash deposits ₹ 50,000/- and above): <span style="display:inline-block;width:35mm;border-bottom:1px solid #777">&nbsp;</span>
+            </div>
+            <div style="font-size:5pt;margin-bottom:1.5mm;padding-bottom:1.5mm">
+              Tele./Mobile No.: <span style="display:inline-block;width:35mm;border-bottom:1px solid #777">&nbsp;</span>
+            </div>
+            <div style="font-size:5pt;margin-bottom:1.5mm;border-bottom:1px solid #555;padding-bottom:2mm">
+              Purpose for the Payment: <span style="display:inline-block;width:35mm;border-bottom:1px solid #777">&nbsp;</span>
+            </div>
+            <div style="font-size:4.5pt;line-height:1.3;color:#333;margin-top:1mm">
+              Note: (i) Please use separate slip for cash / local / outstation cheque(S)<br>
+              (ii) Please mention your account no. & Name on the back of the cheque(S)
+            </div>
+          </td>
+          <td style="vertical-align:top; padding:1.5mm; border-left:1px solid #555; position:relative">
+            <div style="font-size:5pt">Signature of<br>Depositor</div>
+          </td>
+        </tr>
+      </table>
+
+      <table class="bob-fw" style="border:1px solid #555; border-top:none; font-size:4.5pt; border-collapse:collapse">
+        <tr>
+          <td style="padding:1mm 1.5mm; font-weight:bold; width:15%">For Office Use</td>
+          <td style="padding:1mm 1.5mm; border-left:1px solid #555">Entered by -</td>
+          <td style="padding:1mm 1.5mm; border-left:1px solid #555">Cashier/Teller -</td>
+          <td style="padding:1mm 1.5mm; border-left:1px solid #555">Verifying Officer</td>
+          <td style="padding:1mm 1.5mm; border-left:1px solid #555; width:25%">
+            Transaction Number<br>(For Office Use)
+          </td>
+        </tr>
+      </table>
+
+      <div style="font-size:4.5pt; font-weight:bold; margin-top:1mm">
+        Toll Free Phone Nos of Contact Centre:- 1800 22 33 44, 1800 102 44 55
+      </div>
+    </td>
+  </tr></table>
+</div></body></html>
