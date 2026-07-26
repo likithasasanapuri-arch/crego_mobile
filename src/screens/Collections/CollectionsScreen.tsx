@@ -14,7 +14,7 @@ import { RootStackParamList } from "../../navigation/AppNavigator";
 
 import DashboardTab from "./Dashboard/DashboardTab";
 import ChequePaymentTab from "./ChequePaymentTab";
-import OrdersTab from "./OrdersTab";
+import OrdersTab from "./orders/OrdersTab";
 import ProfileScreen from "../Profile/ProfileScreen";
 
 export type CollectionsBottomTabParamList = {

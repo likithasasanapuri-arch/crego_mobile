@@ -1,7 +1,8 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
-import CTMGauge from "./CTMGauge";
-import { getScoreColor, getScoreStatus } from "../dashboard-utils";
+import { Info } from "lucide-react-native";
+import CregoMeter from "./CregoMeter";
+import { getScoreStatus } from "../dashboard-utils";
 
 interface CTMCardProps {
   score: number;
@@ -9,29 +10,32 @@ interface CTMCardProps {
 }
 
 const CTMCard: React.FC<CTMCardProps> = ({ score, combinedOrdersLength }) => {
-  const color = getScoreColor(score);
   const status = getScoreStatus(score);
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>Crego Transaction Meter (CTM)</Text>
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>Crego Transaction Meter (CTM)</Text>
+        <Info size={15} color="#94A3B8" />
+      </View>
 
-      <View style={styles.meterWrap}>
-        <CTMGauge score={score} size={200} />
-        <View style={styles.scoreOverlay}>
-          <Text style={styles.scoreLabel}>Your Score</Text>
-          <Text style={[styles.scoreValue, { color }]}>{score}</Text>
-          <Text style={styles.scoreMax}>of 100</Text>
+      <View style={styles.meterContainer}>
+        <CregoMeter score={score} width={280} />
+        <View style={styles.meterScore}>
+          <Text style={styles.yourScoreLabel}>Your Score</Text>
+          <Text style={styles.scoreValue}>{score}</Text>
+          <Text style={styles.scoreLabel}>of 100</Text>
         </View>
       </View>
 
-      <Text style={[styles.status, { color }]}>{status}</Text>
+      <Text style={styles.status}>{status}</Text>
+
       <Text style={styles.basedOn}>
-        Based on{" "}
-        <Text style={{ color: "#16a34a", fontWeight: "700" }}>
+        Your CTM is Based on{" "}
+        <Text style={styles.basedOnHighlight}>
           {combinedOrdersLength
-            ? `Last ${String(Math.min(combinedOrdersLength, 5)).padStart(2, "0")} transactions`
-            : "no transactions yet"}
+            ? `Last ${String(Math.min(combinedOrdersLength, 5)).padStart(2, "0")} Transactions`
+            : "No Transactions Yet"}
         </Text>
       </Text>
     </View>
@@ -42,19 +46,33 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
-    padding: 16,
-    alignItems: "center",
+    padding: 20,
     borderWidth: 1,
     borderColor: "#E5E7EB",
   },
-  title: { fontSize: 13, fontWeight: "700", color: "#1F2937", alignSelf: "flex-start", marginBottom: 4 },
-  meterWrap: { alignItems: "center", justifyContent: "flex-end" },
-  scoreOverlay: { alignItems: "center", marginTop: -18 },
-  scoreLabel: { fontSize: 11, color: "#6B7280", fontWeight: "600" },
-  scoreValue: { fontSize: 34, fontWeight: "900" },
-  scoreMax: { fontSize: 10, color: "#9CA3AF" },
-  status: { fontSize: 13, fontWeight: "700", marginTop: 2 },
-  basedOn: { fontSize: 11, color: "#64748b", marginTop: 6 },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
+  title: { fontSize: 15, fontWeight: "700", color: "#1E293B" },
+  meterContainer: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 8,
+  },
+  meterScore: {
+    position: "absolute",
+    top: "34%",
+    alignItems: "center",
+  },
+  yourScoreLabel: { fontSize: 13, color: "#6B7280", fontWeight: "600" },
+  scoreValue: { fontSize: 42, fontWeight: "900", color: "#0F172A", lineHeight: 48 },
+  scoreLabel: { fontSize: 12, color: "#9CA3AF", marginTop: -2 },
+  status: { fontSize: 21, fontWeight: "800", textAlign: "center", marginTop: 14, color: "#0F172A" },
+  basedOn: { fontSize: 12.5, color: "#64748B", textAlign: "center", marginTop: 6 },
+  basedOnHighlight: { color: "#16A34A", fontWeight: "700" },
 });
 
 export default CTMCard;
