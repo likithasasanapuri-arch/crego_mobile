@@ -21,14 +21,14 @@ const OrderRow: React.FC<{
   onAction: OrdersListProps["onAction"];
 }> = ({ order, tab, accountId, onAction }) => {
   const actionState = getDashboardRowActionState(order, tab, accountId);
-  const typeColor = order.orderType === "collect" ? "#10B981" : "#F59E0B";
+  const typeColor = order.orderType === "receive" ? "#10B981" : "#F59E0B";
 
   return (
     <View style={styles.orderCard}>
       <View style={styles.orderTopRow}>
         <View style={[styles.typePill, { backgroundColor: typeColor + "20" }]}>
           <Text style={[styles.typeText, { color: typeColor }]}>
-            {order.orderType === "collect" ? "Collect" : "Give"}
+            {order.orderType === "receive" ? "Collect" : "Give"}
           </Text>
         </View>
         <Text style={styles.orderNum}>{order.orderNum || order.orderId}</Text>

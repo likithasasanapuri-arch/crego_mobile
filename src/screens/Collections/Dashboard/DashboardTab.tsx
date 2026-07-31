@@ -1,417 +1,645 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Image,
-  ActivityIndicator,
-  RefreshControl,
-} from "react-native";
-import { useNavigation } from "@react-navigation/native";
-import { axiosClient, setActiveAccount } from "../../../api/axios";
+    View,
+    Text,
+    ScrollView,
+    Modal,
+    StyleSheet,
+    DeviceEventEmitter,
+} from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { axiosClient, getApiUrl, getAuthToken, setActiveAccount } from '../../../api/axios';
+import LoadingOverlay from './components/LoadingOverlay';
 
-import NotificationBanner from "./components/NotificationBanner";
-import ChecklistCard from "./components/ChecklistCard";
-import CTMCard from "./components/CTMCard";
-import OrdersList from "./components/OrdersList";
-import BarChart from "./components/BarChart";
-import ShopSwitcherSheet from "./components/ShopSwitcherSheet";
+// Sub-components
+import HeaderSection from './components/HeaderSection';
+import ProfileCard from './components/ProfileCard';
+import QuickActions from './components/QuickActions';
+import CTMCard from './components/CTMCard';
+import ChecklistCard from './components/ChecklistCard';
+import StatsCards from './components/StatsCards';
+import ChequesTable from './components/ChequesTable';
+import BarChart from './components/BarChart';
+import NotificationBanner from './components/NotificationBanner';
+import SearchToolbar from './components/SearchToolbar';
+import Pagination from './components/Pagination';
+// import EditOrderDrawer from './EditOrderDrawer'; // TODO: port separately as a bottom-sheet (e.g. @gorhom/bottom-sheet)
+// import MultiShopDashboard from './MultiShopDashboard'; // TODO: port separately
 
-import { DashboardDrawerMode, DashboardOrder, DashboardTab as TabKey, ShopAccount } from "./dashboard-types";
+import { ChecklistItem, DashboardDrawerMode, DashboardOrder } from './dashboard-types';
 import {
-  buildProfileChecklist,
-  formatCurrency,
-  getChartSeries,
-  getNotificationCounts,
-  getOrderStatusCounts,
-  mapDashboardOrder,
-} from "./dashboard-utils";
+    canShowDashboardDownloadLabel,
+    getChartSeries,
+    getDashboardRowActionState,
+    getDateFilteredOrder,
+    getOrderPrimaryDepositDate,
+    getOrderStatusCounts,
+    parseCurrency,
+    safeParseDate,
+    sortDashboardOrders,
+    toIsoDate,
+} from './dashboard-utils';
+import { COLORS, RADIUS } from '../../../constants/colors';
 
-// ── Component ─────────────────────────────────────────────────────────────
-export default function DashboardTab() {
-  const navigation = useNavigation<any>();
+const API_URL = getApiUrl();
 
-  // Multi-shop state
-  const [accounts, setAccounts] = useState<ShopAccount[]>([]);
-  const [rawAccounts, setRawAccounts] = useState<any[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [shopSheetVisible, setShopSheetVisible] = useState(false);
+const DashboardScreen = () => {
+    const [profile, setProfile] = useState<any>(null);
+    const [profileLoading, setProfileLoading] = useState(true);
+    const [profileRefreshKey, setProfileRefreshKey] = useState(0);
+    const [token, setToken] = useState<string | null>(null);
+    const selectedIndex = 0;
+    const loading = profileLoading;
+    const accounts = profile?.accounts || [];
+    const currentAccount = accounts[selectedIndex] || {};
+    const user: any = currentAccount?.user || profile?.user;
+    const navigation = useNavigation<any>();
+    const accountId = currentAccount?.id || user?.account_id || '';
 
-  // Orders / stats
-  const [receivables, setReceivables] = useState<DashboardOrder[]>([]);
-  const [payables, setPayables] = useState<DashboardOrder[]>([]);
-  const [walletBalance, setWalletBalance] = useState(0);
-  const [ctmScore, setCtmScore] = useState(0);
-  const [isBusiness, setIsBusiness] = useState(false);
-  const [rawUser, setRawUser] = useState<any>(null);
-  const [error, setError] = useState<string | null>(null);
+    const [receivables, setReceivables] = useState<DashboardOrder[]>([]);
+    const [payables, setPayables] = useState<DashboardOrder[]>([]);
+    const [ordersLoading, setOrdersLoading] = useState(true);
+    const [filterLoading, setFilterLoading] = useState(false);
+    const [ordersRefreshKey, setOrdersRefreshKey] = useState(0);
+    const [isUploading, setIsUploading] = useState(false);
+    const [drawerOpen, setDrawerOpen] = useState(false);
+    const [drawerOrder, setDrawerOrder] = useState<DashboardOrder | null>(null);
+    const [drawerMode, setDrawerMode] = useState<DashboardDrawerMode>('view');
+    const [multiShopView, setMultiShopView] = useState(false);
+    const [dateRange] = useState({
+        startDate: toIsoDate(new Date(Date.now() - 7 * 86400000)),
+        endDate: toIsoDate(new Date(Date.now() + 180 * 86400000)),
+    });
+    const [isExpanded, setIsExpanded] = useState(false);
+    const [expandedTab, setExpandedTab] = useState<'receivables' | 'payables'>('receivables');
+    const [modalPage, setModalPage] = useState(0);
+    const [modalRowsPerPage] = useState(5);
+    const [bannerExpanded, setBannerExpanded] = useState(false);
 
-  const [loading, setLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+    const refetch = useCallback(async () => {
+        setProfileRefreshKey((value) => value + 1);
+    }, []);
 
-  const currentAccount = rawAccounts[selectedIndex] || {};
-  const accountId = currentAccount?.id;
+    useEffect(() => {
+        let active = true;
 
-  // ── Data fetching ─────────────────────────────────────────────────────
-  const fetchAll = useCallback(async () => {
-    setError(null);
-    try {
-      // 1. Profile: all accounts (multi-shop) + wallet + CTM
-      const profileResp = await axiosClient.get("/auth/profile");
-      const profileData = profileResp.data;
-      const accts: any[] = profileData?.accounts || [];
-      setRawAccounts(accts);
+        const loadProfile = async () => {
+            setProfileLoading(true);
+            try {
+                const storedToken = await getAuthToken();
+                if (!active) return;
+                setToken(storedToken);
 
-      setAccounts(
-        accts.map((acct: any, idx: number) => {
-          const u = acct.user || {};
-          return {
-            id: acct.id ?? idx,
-            name: u.business_name || u.trade_name || u.Name || `Firm ${idx + 1}`,
-            cregoId: u.Crego_Id,
-            isBusiness: Boolean(u.Gstin?.gstin_number),
-            ctmScore: Number(u.ctm_score ?? acct.ctmScore ?? 0),
-            walletBalance: Number(acct.wallet?.available_balance ?? 0),
-          };
+                if (!storedToken) {
+                    setProfile(null);
+                    return;
+                }
+
+                const response = await axiosClient.get('/auth/profile');
+                const data = response.data || null;
+                if (!active) return;
+
+                setProfile(data);
+                const firstAccount = data?.accounts?.[0];
+                if (firstAccount) {
+                    await setActiveAccount(
+                        String(firstAccount.id || firstAccount.user?.account_id || ''),
+                        String(firstAccount.user?.Crego_Id || '')
+                    );
+                }
+            } catch (error) {
+                console.error('Dashboard profile fetch failed:', error);
+                if (active) setProfile(null);
+            } finally {
+                if (active) setProfileLoading(false);
+            }
+        };
+
+        loadProfile();
+        return () => {
+            active = false;
+        };
+    }, [profileRefreshKey]);
+
+    // Image upload handlers — now take a local file URI from expo-image-picker
+    const handleProfileImageUpload = async (uri: string) => {
+        if (!token || !user?.account_id) return;
+        setIsUploading(true);
+        try {
+            const payload = new FormData();
+            payload.append('profile_image', {
+                uri,
+                name: 'profile.jpg',
+                type: 'image/jpeg',
+            } as any);
+
+            const response = await axiosClient.put(`/auth/profile/${user.account_id}`, payload, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+
+            const data = response.data;
+            if (!response.status || (data && data.success === false)) {
+                throw new Error((data && data.message) || 'Failed to upload profile image');
+            }
+            if (refetch) await refetch();
+        } catch (error: any) {
+            alert(error.message || 'Failed to upload profile image');
+        } finally {
+            setIsUploading(false);
+        }
+    };
+
+    const handleShopImageUpload = async (uri: string) => {
+        if (!token || !user?.account_id) return;
+        setIsUploading(true);
+        try {
+            const payload = new FormData();
+            payload.append('shop_image', {
+                uri,
+                name: 'shop.jpg',
+                type: 'image/jpeg',
+            } as any);
+
+            const response = await axiosClient.put(`/auth/profile/${user.account_id}`, payload, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            const data = response.data;
+            if (!response.status || (data && data.success === false)) {
+                throw new Error((data && data.message) || 'Failed to upload shop image');
+            }
+            if (refetch) await refetch();
+        } catch (error: any) {
+            alert(error.message || 'Failed to upload shop image');
+        } finally {
+            setIsUploading(false);
+        }
+    };
+
+    // Fetch orders
+    useEffect(() => {
+        if (!token || !accountId) {
+            setReceivables([]);
+            setPayables([]);
+            setOrdersLoading(false);
+            return;
+        }
+
+        let active = true;
+
+        const fetchOrders = async () => {
+            setOrdersLoading(true);
+            try {
+                const params = new URLSearchParams({
+                    limit: '10',
+                    dateFrom: dateRange.startDate,
+                    dateTo: dateRange.endDate,
+                });
+                const headers = {
+                    Authorization: `Bearer ${token}`,
+                    'x-crego-account-id': String(accountId || ''),
+                    'x-crego-id': String(user.Crego_Id || ''),
+                };
+
+                const [receivablesRes, payablesRes] = await Promise.all([
+                    fetch(`${API_URL}/orders?tab=receivables&${params.toString()}`, { headers }),
+                    fetch(`${API_URL}/orders?tab=payables&${params.toString()}`, { headers }),
+                ]);
+
+                const [receivablesJson, payablesJson] = await Promise.all([receivablesRes.json(), payablesRes.json()]);
+
+                if (!active) return;
+                setReceivables(receivablesJson.success ? receivablesJson.data : []);
+                setPayables(payablesJson.success ? payablesJson.data : []);
+            } catch (error) {
+                console.error('Overview orders fetch failed:', error);
+                if (!active) return;
+                setReceivables([]);
+                setPayables([]);
+            } finally {
+                if (active) setOrdersLoading(false);
+            }
+        };
+
+        fetchOrders();
+        return () => {
+            active = false;
+        };
+    }, [token, accountId, user?.Crego_Id, dateRange.startDate, dateRange.endDate, ordersRefreshKey]);
+
+    useEffect(() => {
+        if (filterLoading && !ordersLoading) {
+            const timer = setTimeout(() => setFilterLoading(false), 300);
+            return () => clearTimeout(timer);
+        }
+    }, [filterLoading, ordersLoading]);
+
+    // --- Derived calculations (unchanged pure logic) ---
+    const isBusiness = user?.Profile_Type === 'Business' || !!user?.Gstin;
+
+    const filteredReceivables = useMemo(() => {
+        const activeList = receivables.filter((order) => {
+            const stage = order.rawData?.lifecycle_stage || order.lifecycleStage || order.chequeStage;
+            return stage !== 'cancelled';
+        });
+        return sortDashboardOrders(
+            activeList
+                .map((order) => getDateFilteredOrder(order, dateRange.startDate, dateRange.endDate))
+                .filter((order): order is DashboardOrder => Boolean(order))
+        );
+    }, [receivables, dateRange]);
+
+    const filteredPayables = useMemo(() => {
+        const activeList = payables.filter((order) => {
+            const stage = order.rawData?.lifecycle_stage || order.lifecycleStage || order.chequeStage;
+            return stage !== 'cancelled';
+        });
+        return sortDashboardOrders(
+            activeList
+                .map((order) => getDateFilteredOrder(order, dateRange.startDate, dateRange.endDate))
+                .filter((order): order is DashboardOrder => Boolean(order))
+        );
+    }, [payables, dateRange]);
+
+    const combinedOrders = useMemo(() => {
+        return [
+            ...filteredReceivables.map((o) => ({ ...o, orderType: 'receive' as const })),
+            ...filteredPayables.map((o) => ({ ...o, orderType: 'send' as const })),
+        ].sort((left, right) => {
+            const leftDate = (getOrderPrimaryDepositDate(left) || safeParseDate(left.rawData?.pickup_date) || new Date(0)).getTime();
+            const rightDate = (getOrderPrimaryDepositDate(right) || safeParseDate(right.rawData?.pickup_date) || new Date(0)).getTime();
+            return rightDate - leftDate;
+        });
+    }, [filteredReceivables, filteredPayables]);
+
+    const acceptOrders = useMemo(
+        () =>
+            combinedOrders.filter((order) => {
+                const tab = order.orderType === 'send' ? 'payables' : 'receivables';
+                return getDashboardRowActionState(order, tab, accountId).actions.includes('accept');
+            }),
+        [combinedOrders, accountId]
+    );
+
+    const uploadOrders = useMemo(
+        () =>
+            filteredPayables
+                .map((order) => ({ ...order, orderType: 'send' as const }))
+                .filter((order) => getDashboardRowActionState(order, 'payables', accountId).actions.includes('upload')),
+        [filteredPayables, accountId]
+    );
+
+    const uploadChequesCount = useMemo(
+        () => uploadOrders.reduce((sum, order) => sum + (order.numCheques || order.rawData?.num_cheques || 1), 0),
+        [uploadOrders]
+    );
+
+    const profileChecklist = useMemo((): ChecklistItem[] => {
+        const hasGstVerification = Boolean(user?.Gstin?.gstin_number || user?.Aadhaar?.adhaar_no || user?.Aadhaar?.full_name);
+        const hasPhoneAndEmail = Boolean(user?.PhoneNumber && user?.email);
+
+        const accountBanks = Array.isArray(currentAccount?.banks) && currentAccount.banks.length > 0;
+        const profileBanks = Array.isArray(profile?.banks) && profile!.banks!.length > 0;
+        const userBanks = Array.isArray(currentAccount?.user?.banks) && currentAccount.user.banks.length > 0;
+        const singleBank = Boolean(profile?.bank || currentAccount?.bank || currentAccount?.user?.bank);
+        const acctBanksCount = Number((currentAccount as any)?.banks_count || 0);
+        const profBanksCount = Number((profile as any)?.banks_count || 0);
+        const hasBankFlag = Boolean(currentAccount?.hasBank || profile?.hasBank || acctBanksCount > 0 || profBanksCount > 0);
+        const hasBankAccount = accountBanks || profileBanks || userBanks || singleBank || hasBankFlag;
+
+        const hasBookedFirstCheque = combinedOrders.length > 0;
+
+        return [
+            { label: isBusiness ? 'Gst Verification' : 'Aadhaar Verification', complete: hasGstVerification },
+            { label: 'Mobile & Email Verification', complete: hasPhoneAndEmail },
+            { label: 'Adding a Bank Account', complete: hasBankAccount },
+            { label: 'Booking First Cheque pickup', complete: hasBookedFirstCheque },
+        ];
+    }, [combinedOrders.length, currentAccount?.banks, profile?.banks, currentAccount?.user, isBusiness, user?.Aadhaar, user?.Gstin, user?.PhoneNumber, user?.email]);
+
+    const savedCtmScore = Number(user?.ctm_score ?? user?.ctmScore ?? currentAccount?.ctm_score ?? currentAccount?.ctmScore ?? 0);
+    const [ctmScore, setCtmScore] = useState(savedCtmScore);
+    useEffect(() => setCtmScore(savedCtmScore), [savedCtmScore]);
+
+    const totalReceivables = useMemo(
+        () =>
+            receivables
+                .filter((order) => order.rawData?.lifecycle_stage !== 'cancelled' && order.rawData?.payment_status === 'completed')
+                .reduce((sum, order) => sum + parseCurrency(order.rawData?.total_amount ?? order.totalAmount), 0),
+        [receivables]
+    );
+
+    const totalPayables = useMemo(
+        () =>
+            payables
+                .filter((order) => order.rawData?.lifecycle_stage !== 'cancelled' && order.rawData?.payment_status === 'completed')
+                .reduce((sum, order) => sum + parseCurrency(order.rawData?.total_amount ?? order.totalAmount), 0),
+        [payables]
+    );
+
+    const weeklyReceivables = useMemo(() => {
+        const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        return receivables
+            .filter((o) => {
+                const date = getOrderPrimaryDepositDate(o);
+                return date ? date.getTime() >= oneWeekAgo : false;
+            })
+            .reduce((sum, o) => sum + parseCurrency(o.rawData?.total_amount ?? o.totalAmount), 0);
+    }, [receivables]);
+
+    const weeklyPayables = useMemo(() => {
+        const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        return payables
+            .filter((o) => {
+                const date = getOrderPrimaryDepositDate(o);
+                return date ? date.getTime() >= oneWeekAgo : false;
+            })
+            .reduce((sum, o) => sum + parseCurrency(o.rawData?.total_amount ?? o.totalAmount), 0);
+    }, [payables]);
+
+    const receivablesPreview = useMemo(() => filteredReceivables.slice(0, 3), [filteredReceivables]);
+    const payablesPreview = useMemo(() => filteredPayables.slice(0, 3), [filteredPayables]);
+    const receivablesChart = useMemo(() => getChartSeries(filteredReceivables), [filteredReceivables]);
+    const payablesChart = useMemo(() => getChartSeries(filteredPayables), [filteredPayables]);
+    const receivablesCounts = useMemo(() => getOrderStatusCounts(receivables), [receivables]);
+    const payablesCounts = useMemo(() => getOrderStatusCounts(payables), [payables]);
+
+    const refreshNotificationBadge = useCallback(() => {
+        DeviceEventEmitter.emit('crego:notifications-updated');
+    }, []);
+
+    const refreshDashboardOrders = useCallback(() => {
+        setOrdersRefreshKey((v) => v + 1);
+        refreshNotificationBadge();
+    }, [refreshNotificationBadge]);
+
+    const handleViewDetails = (order: DashboardOrder, mode: DashboardDrawerMode = 'view') => {
+        setIsExpanded(false);
+        setBannerExpanded(false);
+        setDrawerOrder(order);
+        setDrawerMode(mode);
+        setDrawerOpen(true);
+
+        const orderId = order.orderId;
+        const authToken = token;
+        if (!authToken || !orderId || !accountId) return;
+
+        fetch(`${API_URL}/orders/notifications/mark-read`, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${authToken}`,
+                'Content-Type': 'application/json',
+                'x-crego-account-id': String(accountId || ''),
+                'x-crego-id': String(user.Crego_Id || ''),
+            },
+            body: JSON.stringify({ orderId }),
         })
-      );
+            .then(() => refreshNotificationBadge())
+            .catch(() => {});
+    };
 
-      const acct = accts[selectedIndex] || accts[0] || {};
-      const user = acct.user || profileData?.user || {};
-      setRawUser(user);
-      setIsBusiness(Boolean(user?.Gstin?.gstin_number));
-      setWalletBalance(Number(acct.wallet?.available_balance || profileData?.wallet?.available_balance || 0));
-      setCtmScore(Number(user?.ctm_score ?? acct?.ctmScore ?? 0));
+    const handleDashboardAction = async (order: DashboardOrder, action: string, mode: DashboardDrawerMode = 'view') => {
+        if (action === 'download_label') {
+            // NOTE: native file download requires expo-file-system + expo-sharing
+            // (browser <a download> has no RN equivalent). Wire that up here.
+            const shipmentId =
+                order.rawData?.statusMeta?.shipmentId ||
+                order.rawData?.delivery_metadata?.shiprocket_shipment_id ||
+                order.rawData?.delivery_metadata?.shipment_id ||
+                order.rawData?.delivery_metadata?.velocity_shipment_id ||
+                order.rawData?.delivery_metadata?.awb_code ||
+                order.rawData?.delivery_metadata?.velocity_order_id ||
+                order.rawData?.delivery_metadata?.velocity_requested_order_id ||
+                order.rawData?.statusMeta?.deliveryReference;
+            const authToken = token;
+            if (!authToken || !shipmentId || !canShowDashboardDownloadLabel(order)) return;
 
-      // Persist active account so the request interceptor injects
-      // x-crego-account-id and x-crego-id on the subsequent orders call
-      const activeAccountId = acct?.id ? String(acct.id) : null;
-      const activeCregoId = user?.Crego_Id ? String(user.Crego_Id) : null;
-      await setActiveAccount(activeAccountId, activeCregoId);
+            try {
+                const res = await fetch(`${API_URL}/v1/shipments/${shipmentId}/label`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${authToken}`,
+                        'Content-Type': 'application/json',
+                        'x-crego-account-id': String(accountId || ''),
+                        'x-crego-id': String(user?.Crego_Id || ''),
+                    },
+                    body: JSON.stringify({ shipment_id: String(shipmentId) }),
+                });
+                const json = await res.json();
+                if (!json.success || !json.labelUrl) return;
 
-      // 2. Orders — API returns { success, data: [...], pagination: {...} }
-      const ordersResp = await axiosClient.get("/orders");
-      const list: any[] = Array.isArray(ordersResp.data?.data)
-        ? ordersResp.data.data
-        : Array.isArray(ordersResp.data)
-        ? ordersResp.data
-        : [];
+                // TODO: replace with expo-file-system download + expo-sharing share sheet
+                // Example:
+                // const { uri } = await FileSystem.downloadAsync(json.labelUrl, FileSystem.documentDirectory + `${order.orderNum}-label.pdf`);
+                // await Sharing.shareAsync(uri);
 
-      const mapped = list.map((o) => mapDashboardOrder(o, acct?.id));
-      // orderType can be 'collect'/'receive' (receivables) or 'give'/'send' (payables)
-      setReceivables(mapped.filter((o) => o.orderType === "collect" || o.orderType === "receive"));
-      setPayables(mapped.filter((o) => o.orderType === "give" || o.orderType === "send"));
-    } catch (err: any) {
-      console.error("[Dashboard] API error:", err?.response?.data || err?.message || err);
-      setError("Could not load dashboard data. Pull down to retry.");
+                refreshDashboardOrders();
+            } catch (error) {
+                console.error('Dashboard label download failed:', error);
+            }
+            return;
+        }
+
+        handleViewDetails(order, mode);
+    };
+
+    if (multiShopView && accounts.length > 1 && token) {
+        // TODO: port MultiShopDashboard as its own RN screen and render/navigate to it here
+        return (
+            <View style={styles.center}>
+                <Text>Multi-shop view goes here.</Text>
+            </View>
+        );
     }
-  }, [selectedIndex]);
 
-  useEffect(() => {
-    setLoading(true);
-    fetchAll().finally(() => setLoading(false));
-  }, [fetchAll]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await fetchAll();
-    setRefreshing(false);
-  };
-
-  // ── Derived data ────────────────────────────────────────────────────────
-  const totalReceivables = useMemo(() => receivables.reduce((s, o) => s + o.totalAmountValue, 0), [receivables]);
-  const totalPayables = useMemo(() => payables.reduce((s, o) => s + o.totalAmountValue, 0), [payables]);
-
-  const receivablesChart = useMemo(() => getChartSeries(receivables), [receivables]);
-  const payablesChart = useMemo(() => getChartSeries(payables), [payables]);
-  const receivablesCounts = useMemo(() => getOrderStatusCounts(receivables), [receivables]);
-  const payablesCounts = useMemo(() => getOrderStatusCounts(payables), [payables]);
-
-  const checklist = useMemo(() => buildProfileChecklist(rawUser, isBusiness), [rawUser, isBusiness]);
-  const notifications = useMemo(() => getNotificationCounts(payables, receivables), [payables, receivables]);
-  const combinedOrdersLength = receivables.length + payables.length;
-
-  // ── Action handling ───────────────────────────────────────────────────
-  // Wire this up to your reusable edit-order drawer/screen once it exists.
-  // Mirrors the web app's onAction(order, action, mode) signature so the
-  // same business logic can be shared between platforms.
-  const handleOrderAction = useCallback(
-    (order: DashboardOrder, action: string, mode: DashboardDrawerMode) => {
-      navigation.navigate("EditOrder", {
-        orderId: order.orderId,
-        order: order.rawData,
-        mode,
-        action,
-        accountId,
-      });
-    },
-    [navigation, accountId]
-  );
-
-  const handleViewAllOrders = useCallback(
-    (tab: TabKey) => {
-      navigation.navigate("Orders", { tab });
-    },
-    [navigation]
-  );
-
-  return (
-    <ScrollView
-      style={styles.container}
-      showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6D28D9" />}
-    >
-      {loading && (
-        <View style={styles.loaderBar}>
-          <ActivityIndicator color="#6D28D9" size="small" />
-          <Text style={styles.loaderBarText}> Syncing with backend server...</Text>
-        </View>
-      )}
-
-      {error && !loading && (
-        <View style={styles.errorBar}>
-          <Text style={styles.errorBarText}>⚠️  {error}</Text>
-        </View>
-      )}
-
-      {/* MULTI-SHOP SWITCHER TRIGGER */}
-      {accounts.length > 1 && (
-        <View style={styles.shopSwitchRow}>
-          <TouchableOpacity style={styles.shopSwitchBtn} onPress={() => setShopSheetVisible(true)} activeOpacity={0.8}>
-            <Text style={styles.shopSwitchText}>View All {accounts.length} FIRMS ▾</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* WELCOME BANNER */}
-      {rawUser?.Name ? (
-        <View style={styles.welcomeBanner}>
-          <View>
-            <Text style={styles.welcomeGreet}>Welcome back 👋</Text>
-            <Text style={styles.welcomeName}>
-              {accounts[selectedIndex]?.name || rawUser.Name}
-            </Text>
-            {accounts[selectedIndex]?.cregoId ? (
-              <Text style={styles.welcomeCregoId}>Crego ID: {accounts[selectedIndex]?.cregoId}</Text>
-            ) : null}
-          </View>
-          {walletBalance > 0 && (
-            <View style={styles.walletChip}>
-              <Text style={styles.walletLabel}>Wallet</Text>
-              <Text style={styles.walletAmount}>{formatCurrency(walletBalance)}</Text>
-            </View>
-          )}
-        </View>
-      ) : null}
-
-      {/* NOTIFICATION BANNER */}
-      <NotificationBanner
-        acceptCount={notifications.acceptCount}
-        uploadOrdersCount={notifications.uploadOrdersCount}
-        uploadChequesCount={notifications.uploadChequesCount}
-        onViewAll={() => handleViewAllOrders("payables")}
-      />
-
-      {/* STATS CARDS */}
-      <View style={styles.statsRow}>
-        <View style={[styles.statCard, styles.statCardReceive]}>
-          <View style={styles.statHeader}>
-            <View style={styles.statIconWrap}>
-              <Text style={styles.statIcon}>📥</Text>
-            </View>
-            <View style={styles.statTrendGreen}>
-              <Text style={styles.statTrendText}>↙ IN</Text>
-            </View>
-          </View>
-          <Text style={styles.statLabel}>Total Receivables</Text>
-          <Text style={styles.statAmount}>{formatCurrency(totalReceivables)}</Text>
-          <Text style={styles.statOrders}>{receivables.length} orders</Text>
-        </View>
-
-        <View style={[styles.statCard, styles.statCardPay]}>
-          <View style={styles.statHeader}>
-            <View style={styles.statIconWrap}>
-              <Text style={styles.statIcon}>📤</Text>
-            </View>
-            <View style={styles.statTrendRed}>
-              <Text style={styles.statTrendText}>↗ OUT</Text>
-            </View>
-          </View>
-          <Text style={styles.statLabel}>Total Payables</Text>
-          <Text style={styles.statAmount}>{formatCurrency(totalPayables)}</Text>
-          <Text style={styles.statOrders}>{payables.length} orders</Text>
-        </View>
-      </View>
-
-      {/* CTM + CHECKLIST */}
-      <View style={styles.section}>
-        <CTMCard score={ctmScore} combinedOrdersLength={combinedOrdersLength} />
-      </View>
-      <View style={styles.section}>
-        <ChecklistCard items={checklist} />
-      </View>
-
-      {/* QUICK ACTIONS */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Quick Actions</Text>
-        <View style={styles.quickActionsRow}>
-          <TouchableOpacity
-            style={styles.quickCard}
-            onPress={() => navigation.navigate("Cheque Payments")}
-            activeOpacity={0.85}
-          >
-            <Image
-              source={require("../../../assets/images/ChatGPT.png")}
-              style={styles.quickCardImage}
-              resizeMode="contain"
+    return (
+        <View style={{ flex: 1, backgroundColor: COLORS.slate50 }}>
+            <LoadingOverlay
+                isVisible={ordersLoading || isUploading || filterLoading}
+                title={ordersLoading ? 'Loading Dashboard' : isUploading ? 'Uploading Image...' : 'Filtering Results'}
+                subtitle={
+                    ordersLoading
+                        ? 'Please wait while we fetch your data...'
+                        : isUploading
+                        ? 'Please wait while we update your profile...'
+                        : 'Please wait while we update your data...'
+                }
             />
-            <Text style={styles.quickCardTitle}>Collect Cheque</Text>
-            <Text style={styles.quickCardDesc}>Receive payment from a party via cheque.</Text>
-            <View style={styles.quickCardBtn}>
-              <Text style={styles.quickCardBtnText}>Collect Cheque</Text>
-            </View>
-          </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.quickCard}
-            onPress={() => navigation.navigate("Cheque Payments")}
-            activeOpacity={0.85}
-          >
-            <Image
-              source={require("../../../assets/images/chatgpt_give.png")}
-              style={styles.quickCardImage}
-              resizeMode="contain"
-            />
-            <Text style={styles.quickCardTitle}>Give Cheque</Text>
-            <Text style={styles.quickCardDesc}>Make payment to a party via cheque.</Text>
-            <View style={[styles.quickCardBtn, styles.quickCardBtnGive]}>
-              <Text style={styles.quickCardBtnText}>Give Cheque</Text>
-            </View>
-          </TouchableOpacity>
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+                <HeaderSection accountsCount={accounts.length} onMultiShopClick={() => setMultiShopView(true)} />
+
+                <NotificationBanner
+                    acceptCount={acceptOrders.length}
+                    uploadOrdersCount={uploadOrders.length}
+                    uploadChequesCount={uploadChequesCount}
+                    isExpanded={bannerExpanded}
+                    onViewAll={() => setBannerExpanded((p) => !p)}
+                    expandedContent={
+                        bannerExpanded ? (
+                            <View style={styles.bannerExpanded}>
+                                {[...acceptOrders, ...uploadOrders].map((order, i) => {
+                                    const tab = order.orderType === 'send' ? 'payables' : 'receivables';
+                                    const actionState = getDashboardRowActionState(order, tab, accountId);
+                                    return (
+                                        <View key={`${order.orderId}-${i}`} style={styles.bannerRow}>
+                                            <Text style={styles.bannerCustomer}>{order.customerName}</Text>
+                                            <Text style={styles.bannerOrderNum}>
+                                                Order #{order.orderNum || order.orderId?.replace(/-/g, '').substring(0, 15).toUpperCase() || '-'}
+                                            </Text>
+                                        </View>
+                                    );
+                                })}
+                            </View>
+                        ) : undefined
+                    }
+                />
+
+                <ProfileCard
+                    loading={loading || false}
+                    isBusiness={isBusiness}
+                    user={user}
+                    onProfileImageUpload={handleProfileImageUpload}
+                    onShopImageUpload={handleShopImageUpload}
+                    isUploading={isUploading}
+                />
+
+                <QuickActions />
+
+                <CTMCard score={ctmScore} combinedOrdersLength={combinedOrders.length} />
+                <ChecklistCard items={profileChecklist} />
+                <StatsCards
+                    totalReceivables={totalReceivables}
+                    totalPayables={totalPayables}
+                    weeklyReceivables={weeklyReceivables}
+                    weeklyPayables={weeklyPayables}
+                    receivablesOrdersCount={receivables.length}
+                    payablesOrdersCount={payables.length}
+                />
+
+                {/* Receivables */}
+                <View style={styles.tableCard}>
+                    <View
+                        style={[styles.tableHeader, { backgroundColor: COLORS.successBg }]}
+                        onTouchEnd={() => {
+                            setExpandedTab('receivables');
+                            setIsExpanded(true);
+                            setModalPage(0);
+                        }}
+                    >
+                        <Text style={styles.tableHeaderText}>Cheque Receivables</Text>
+                    </View>
+                    <ChequesTable orders={receivablesPreview} tab="receivables" loading={ordersLoading} accountId={accountId} onAction={handleDashboardAction} />
+                </View>
+
+                {/* Payables */}
+                <View style={styles.tableCard}>
+                    <View
+                        style={[styles.tableHeader, { backgroundColor: COLORS.dangerBg }]}
+                        onTouchEnd={() => {
+                            setExpandedTab('payables');
+                            setIsExpanded(true);
+                            setModalPage(0);
+                        }}
+                    >
+                        <Text style={styles.tableHeaderText}>Cheque Payables</Text>
+                    </View>
+                    <ChequesTable orders={payablesPreview} tab="payables" loading={ordersLoading} accountId={accountId} onAction={handleDashboardAction} />
+                </View>
+
+                <BarChart title="Receivables by Months" series={receivablesChart} barColor={COLORS.chartGreen} statusCounts={receivablesCounts} totalOrders={receivables.length} />
+                <BarChart title="Payables by Months" series={payablesChart} barColor={COLORS.red} statusCounts={payablesCounts} totalOrders={payables.length} />
+            </ScrollView>
+
+            {/* Expanded modal */}
+            <Modal visible={isExpanded} animationType="slide" onRequestClose={() => setIsExpanded(false)}>
+                <View style={styles.modalWrap}>
+                    <View style={styles.modalHeaderRow}>
+                        <Text style={styles.modalTitle}>Cheques Overview</Text>
+                    </View>
+                    <View style={{ paddingHorizontal: 16, marginBottom: 12 }}>
+                        <SearchToolbar showClose onExpand={() => setIsExpanded(false)} />
+                    </View>
+
+                    <ScrollView style={{ paddingHorizontal: 16 }}>
+                        {expandedTab === 'receivables' && (
+                            <>
+                                <View style={[styles.tableHeader, { backgroundColor: COLORS.successBg, marginBottom: 12 }]}>
+                                    <Text style={styles.tableHeaderText}>Cheque Receivables ({filteredReceivables.length})</Text>
+                                </View>
+                                <ChequesTable
+                                    orders={filteredReceivables.slice(modalPage * modalRowsPerPage, modalPage * modalRowsPerPage + modalRowsPerPage)}
+                                    tab="receivables"
+                                    loading={ordersLoading}
+                                    accountId={accountId}
+                                    onAction={handleDashboardAction}
+                                />
+                                <Pagination count={filteredReceivables.length} page={modalPage} rowsPerPage={modalRowsPerPage} onPageChange={setModalPage} />
+                            </>
+                        )}
+
+                        {expandedTab === 'payables' && (
+                            <>
+                                <View style={[styles.tableHeader, { backgroundColor: COLORS.dangerBg, marginBottom: 12 }]}>
+                                    <Text style={styles.tableHeaderText}>Cheque Payables ({filteredPayables.length})</Text>
+                                </View>
+                                <ChequesTable
+                                    orders={filteredPayables.slice(modalPage * modalRowsPerPage, modalPage * modalRowsPerPage + modalRowsPerPage)}
+                                    tab="payables"
+                                    loading={ordersLoading}
+                                    accountId={accountId}
+                                    onAction={handleDashboardAction}
+                                />
+                                <Pagination count={filteredPayables.length} page={modalPage} rowsPerPage={modalRowsPerPage} onPageChange={setModalPage} />
+                            </>
+                        )}
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* Edit Order Drawer — TODO: port as a bottom sheet, e.g. @gorhom/bottom-sheet,
+                using the same order/mode/onSave/onRefresh contract as the web EditOrderDrawer */}
+            {drawerOpen && (
+                <Modal visible={drawerOpen} animationType="slide" onRequestClose={() => setDrawerOpen(false)}>
+                    <View style={styles.center}>
+                        <Text>Order detail drawer for {drawerOrder?.customerName} goes here.</Text>
+                    </View>
+                </Modal>
+            )}
         </View>
-      </View>
-
-      {/* ORDERS: RECEIVABLES / PAYABLES TABS WITH ACTIONS */}
-      <OrdersList
-        receivables={receivables}
-        payables={payables}
-        loading={loading}
-        accountId={accountId}
-        onAction={handleOrderAction}
-        onViewAll={handleViewAllOrders}
-      />
-
-      {/* CHARTS */}
-      <View style={styles.section}>
-        <BarChart
-          title="Receivables by Month"
-          series={receivablesChart}
-          barColor="#7cb593"
-          statusCounts={receivablesCounts}
-          totalOrders={receivables.length}
-        />
-      </View>
-      <View style={styles.section}>
-        <BarChart
-          title="Payables by Month"
-          series={payablesChart}
-          barColor="#ef4444"
-          statusCounts={payablesCounts}
-          totalOrders={payables.length}
-        />
-      </View>
-
-      <View style={{ height: 30 }} />
-
-      <ShopSwitcherSheet
-        visible={shopSheetVisible}
-        accounts={accounts}
-        selectedIndex={selectedIndex}
-        onSelect={setSelectedIndex}
-        onClose={() => setShopSheetVisible(false)}
-      />
-    </ScrollView>
-  );
-}
+    );
+};
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F3F4F6" },
-  loaderBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#EDE9FE",
-    paddingVertical: 6,
-    gap: 6,
-  },
-  loaderBarText: { fontSize: 11, color: "#6D28D9", fontWeight: "700" },
-  errorBar: {
-    backgroundColor: "#FEF2F2",
-    borderLeftWidth: 3,
-    borderLeftColor: "#EF4444",
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    marginHorizontal: 16,
-    marginTop: 10,
-    borderRadius: 8,
-  },
-  errorBarText: { fontSize: 12, color: "#B91C1C", fontWeight: "600" },
-  shopSwitchRow: { alignItems: "flex-end", marginHorizontal: 16, marginTop: 12 },
-  shopSwitchBtn: {
-    borderWidth: 1,
-    borderColor: "#10B981",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  shopSwitchText: { fontSize: 12, fontWeight: "700", color: "#10B981" },
-  welcomeBanner: {
-    backgroundColor: "#5B5EA6",
-    marginHorizontal: 16,
-    marginTop: 14,
-    borderRadius: 14,
-    padding: 16,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  welcomeGreet: { fontSize: 11, color: "rgba(255,255,255,0.75)", fontWeight: "600", marginBottom: 2 },
-  welcomeName: { fontSize: 16, color: "#FFFFFF", fontWeight: "800" },
-  welcomeCregoId: { fontSize: 10, color: "rgba(255,255,255,0.65)", marginTop: 2 },
-  walletChip: { backgroundColor: "rgba(255,255,255,0.15)", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
-  walletLabel: { fontSize: 9, color: "rgba(255,255,255,0.75)", fontWeight: "700", letterSpacing: 0.5, marginBottom: 2 },
-  walletAmount: { fontSize: 15, color: "#86EFAC", fontWeight: "900" },
-  statsRow: { flexDirection: "row", gap: 12, padding: 16, paddingBottom: 8 },
-  statCard: { flex: 1, borderRadius: 16, padding: 14 },
-  statCardReceive: { backgroundColor: "#ECFDF5", borderWidth: 1, borderColor: "#A7F3D0" },
-  statCardPay: { backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: "#FECACA" },
-  statHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
-  statIconWrap: { width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.7)", alignItems: "center", justifyContent: "center" },
-  statIcon: { fontSize: 16 },
-  statTrendGreen: { backgroundColor: "#D1FAE5", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, justifyContent: "center" },
-  statTrendRed: { backgroundColor: "#FEE2E2", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, justifyContent: "center" },
-  statTrendText: { fontSize: 9, fontWeight: "800", color: "#374151" },
-  statLabel: { fontSize: 10, color: "#6B7280", fontWeight: "600", marginBottom: 4 },
-  statAmount: { fontSize: 22, fontWeight: "900", color: "#111827", marginBottom: 2 },
-  statOrders: { fontSize: 10, color: "#6B7280", marginTop: 2 },
-  section: { marginHorizontal: 16, marginBottom: 12 },
-  sectionTitle: { fontSize: 14, fontWeight: "700", color: "#374151", marginBottom: 10, marginTop: 8 },
-  quickActionsRow: { flexDirection: "row", gap: 12 },
-  quickCard: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  quickCardImage: { width: 64, height: 64, marginBottom: 8 },
-  quickCardTitle: { fontSize: 13, fontWeight: "700", color: "#1F2937", textAlign: "center", marginBottom: 4 },
-  quickCardDesc: { fontSize: 10, color: "#6B7280", textAlign: "center", lineHeight: 14, marginBottom: 12 },
-  quickCardBtn: { backgroundColor: "#6D28D9", borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, width: "100%", alignItems: "center" },
-  quickCardBtnGive: { backgroundColor: "#059669" },
-  quickCardBtnText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+    content: { padding: 16, gap: 4 },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    tableCard: {
+        backgroundColor: COLORS.white,
+        borderRadius: RADIUS.md,
+        borderWidth: 1,
+        borderColor: COLORS.slate200,
+        overflow: 'hidden',
+        marginBottom: 12,
+    },
+    tableHeader: { paddingVertical: 10, paddingHorizontal: 14 },
+    tableHeaderText: { fontSize: 13, fontWeight: '700', color: COLORS.slate900 },
+    bannerExpanded: {
+        borderWidth: 1,
+        borderColor: COLORS.bannerBorder,
+        borderRadius: 12,
+        overflow: 'hidden',
+        marginTop: 8,
+    },
+    bannerRow: {
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderBottomWidth: 1,
+        borderBottomColor: '#fee2cc',
+    },
+    bannerCustomer: { fontSize: 12, fontWeight: '600', color: COLORS.slate900 },
+    bannerOrderNum: { fontSize: 11, color: COLORS.slate500 },
+    modalWrap: { flex: 1, backgroundColor: COLORS.slate50, paddingTop: 16 },
+    modalHeaderRow: { paddingHorizontal: 16, marginBottom: 12 },
+    modalTitle: { fontSize: 17, fontWeight: '700', color: COLORS.slate900 },
 });
+
+export default DashboardScreen;

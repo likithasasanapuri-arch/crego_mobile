@@ -9,6 +9,9 @@ import {
   ActivityIndicator,
   Modal,
   FlatList,
+  DeviceEventEmitter,
+  Alert,
+  Linking,
 } from "react-native";
 import { axiosClient } from "../../../api/axios";
 import OrderDetailsModal from "./OrderDetailsModal"; // adjust path to wherever you saved it
@@ -30,6 +33,8 @@ interface OrderRow {
   orderNumber: string;
   orderDate: string;
   orderTime: string;
+  actions: string[];
+  lifecycleStage?: string;
   raw: any; // full original order object (rawData, payeeData, statusMeta, etc.) — used by the details modal
 }
 
@@ -56,6 +61,119 @@ function getStatusColor(status: string) {
   }
 }
 
+const KNOWN_ACTIONS = [
+  "edit",
+  "accept",
+  "reject",
+  "preview",
+  "upload",
+  "pay",
+  "download_label",
+  "cancel",
+  "details",
+];
+
+function getRawOrder(order: OrderRow) {
+  return order.raw?.rawData || order.raw || {};
+}
+
+function canEditOrderRow(order: OrderRow) {
+  const raw = getRawOrder(order);
+  return Boolean(raw.statusMeta?.canEdit) && String(raw.lifecycle_stage || order.lifecycleStage) === "request_created";
+}
+
+function canShowDownloadLabel(order: OrderRow) {
+  const raw = getRawOrder(order);
+  const statusMeta = raw.statusMeta || {};
+  const metadata = raw.delivery_metadata || {};
+  const stage = String(raw.lifecycle_stage || order.lifecycleStage || order.chequeStatus || "").toLowerCase();
+  const postPickupStages = ["picked_up", "in_transit", "at_hq", "depositing", "credited", "bounced", "cancelled"];
+
+  if (postPickupStages.includes(stage)) return false;
+
+  const remoteStatusId = String(statusMeta.deliveryRemoteStatusId || metadata.last_remote_status_id || "");
+  const remoteStatus = String(
+    statusMeta.deliveryRemoteStatus ||
+      metadata.last_remote_status ||
+      order.chequeStatus ||
+      ""
+  ).toLowerCase();
+
+  return (
+    Boolean(statusMeta.labelUrl || metadata.label_url) ||
+    Boolean(statusMeta.canDownloadLabel) ||
+    ["11", "38"].includes(remoteStatusId) ||
+    /out for pickup|pickup generated/.test(remoteStatus)
+  );
+}
+
+function getShipmentLabelId(order: OrderRow) {
+  const raw = getRawOrder(order);
+  const statusMeta = raw.statusMeta || {};
+  const metadata = raw.delivery_metadata || {};
+  return (
+    statusMeta.shipmentId ||
+    metadata.shiprocket_shipment_id ||
+    metadata.shipment_id ||
+    metadata.velocity_shipment_id ||
+    metadata.awb_code ||
+    metadata.velocity_order_id ||
+    metadata.velocity_requested_order_id ||
+    statusMeta.deliveryReference
+  );
+}
+
+function getVisibleActions(order: OrderRow, activeTab: OrderTab) {
+  const baseActions = (order.actions || [])
+    .filter((action) => KNOWN_ACTIONS.includes(action))
+    .filter((action) => action !== "edit" || canEditOrderRow(order))
+    .filter((action) => action !== "download_label" || (activeTab === "payables" && canShowDownloadLabel(order)));
+
+  let finalActions = [...baseActions];
+
+  if (activeTab === "receivables") {
+    finalActions = finalActions.filter((action) => action !== "preview" && action !== "upload");
+  } else {
+    finalActions = finalActions.filter((action) => action !== "reject" || finalActions.includes("accept"));
+  }
+
+  if (finalActions.includes("edit") && !finalActions.includes("cancel")) {
+    finalActions.push("cancel");
+  }
+
+  if (!finalActions.includes("details")) {
+    finalActions.push("details");
+  }
+
+  return [...new Set(finalActions)];
+}
+
+function getActionLabel(action: string, order: OrderRow) {
+  const raw = getRawOrder(order);
+  if (action === "pay") return "Pay Again";
+  if (action === "download_label") return "Download Label";
+  if (action === "upload") return String(raw.admin_review_status || "").toLowerCase() === "rejected" ? "Re-upload" : "Upload";
+  if (action === "accept") return "Accept";
+  if (action === "reject") return "Reject";
+  if (action === "preview") return "Preview";
+  if (action === "edit") return "Edit";
+  if (action === "cancel") return "Cancel";
+  return "Details";
+}
+
+function getActionStyle(action: string) {
+  if (action === "cancel" || action === "reject") {
+    return { button: styles.actionBtnDanger, text: styles.actionBtnDangerText };
+  }
+  if (action === "accept" || action === "pay" || action === "upload") {
+    return { button: styles.actionBtnPrimary, text: styles.actionBtnPrimaryText };
+  }
+  if (action === "edit") {
+    return { button: styles.actionBtnNeutral, text: styles.actionBtnNeutralText };
+  }
+  return { button: styles.actionBtnInfo, text: styles.actionBtnInfoText };
+}
+
 export default function OrdersTab() {
   const [activeTab, setActiveTab] = useState<OrderTab>("receivables");
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
@@ -69,6 +187,12 @@ export default function OrdersTab() {
   // Details modal state
   const [detailsOrder, setDetailsOrder] = useState<OrderRow | null>(null);
   const [detailsVisible, setDetailsVisible] = useState(false);
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+
+  const openDetails = useCallback((order: OrderRow) => {
+    setDetailsOrder(order);
+    setDetailsVisible(true);
+  }, []);
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
@@ -122,6 +246,8 @@ export default function OrdersTab() {
           orderTime: created
             ? created.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
             : "-",
+          actions: Array.isArray(o.actions) ? o.actions : raw.actions || [],
+          lifecycleStage: o.lifecycleStage || raw.lifecycle_stage,
           raw: o,
         };
       });
@@ -154,6 +280,132 @@ export default function OrdersTab() {
     fetchOrders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
+
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener("orders:refresh", fetchOrders);
+    return () => subscription.remove();
+  }, [fetchOrders]);
+
+  const refreshAfterAction = useCallback(async () => {
+    await fetchOrders();
+    DeviceEventEmitter.emit("dashboard:refresh");
+  }, [fetchOrders]);
+
+  const runOrderAction = useCallback(
+    async (order: OrderRow, action: string) => {
+      const raw = getRawOrder(order);
+      const orderId = String(order.raw?.orderId || raw.id || order.id || "");
+      const loadingKey = `${orderId}:${action}`;
+
+      if (action === "details" || action === "preview" || action === "edit" || action === "upload") {
+        openDetails(order);
+        return;
+      }
+
+      if (!orderId) {
+        Alert.alert("Order Action", "Order ID is missing. Please refresh and try again.");
+        return;
+      }
+
+      if (action === "download_label") {
+        const savedLabelUrl = raw.statusMeta?.labelUrl || raw.delivery_metadata?.label_url;
+        if (savedLabelUrl) {
+          Linking.openURL(savedLabelUrl).catch(() => Alert.alert("Download Label", "Could not open the label link."));
+          return;
+        }
+
+        const shipmentId = getShipmentLabelId(order);
+        if (!shipmentId) {
+          Alert.alert("Download Label", "Shipping label is not available yet.");
+          return;
+        }
+
+        setActionLoadingId(loadingKey);
+        try {
+          const response = await axiosClient.post(`/v1/shipments/${shipmentId}/label`, {
+            shipment_id: String(shipmentId),
+          });
+          const labelUrl = response.data?.labelUrl;
+          if (!response.data?.success || !labelUrl) {
+            throw new Error(response.data?.message || "Label download failed.");
+          }
+          await Linking.openURL(labelUrl);
+          await refreshAfterAction();
+        } catch (error: any) {
+          Alert.alert("Download Label", error.response?.data?.message || error.message || "Label download failed.");
+        } finally {
+          setActionLoadingId(null);
+        }
+        return;
+      }
+
+      const runConfirmedAction = (title: string, message: string, onConfirm: () => Promise<void>) => {
+        Alert.alert(title, message, [
+          { text: "No", style: "cancel" },
+          {
+            text: "Yes",
+            style: action === "cancel" || action === "reject" ? "destructive" : "default",
+            onPress: async () => {
+              setActionLoadingId(loadingKey);
+              try {
+                await onConfirm();
+                await refreshAfterAction();
+              } catch (error: any) {
+                Alert.alert(title, error.response?.data?.message || error.message || "Action failed. Please try again.");
+              } finally {
+                setActionLoadingId(null);
+              }
+            },
+          },
+        ]);
+      };
+
+      if (action === "accept") {
+        runConfirmedAction("Accept Order", "Do you want to accept this cheque pickup request?", async () => {
+          const response = await axiosClient.post(`/orders/${orderId}/accept`);
+          if (!response.data?.success) throw new Error(response.data?.message || "Failed to accept order.");
+        });
+        return;
+      }
+
+      if (action === "reject") {
+        runConfirmedAction("Reject Request", "Do you want to reject this request?", async () => {
+          const response = await axiosClient.post(`/orders/${orderId}/reject-date-change`, {
+            reason: "Rejected from mobile app",
+          });
+          if (!response.data?.success) throw new Error(response.data?.message || "Failed to reject request.");
+        });
+        return;
+      }
+
+      if (action === "cancel") {
+        runConfirmedAction("Cancel Order", "Do you want to cancel this order? This action cannot be undone.", async () => {
+          const response = await axiosClient.post(`/orders/${orderId}/cancel`, {
+            reason: "Cancelled from mobile app",
+          });
+          if (!response.data?.success) throw new Error(response.data?.message || "Failed to cancel order.");
+        });
+        return;
+      }
+
+      if (action === "pay") {
+        const amount = Number(raw.total_payable || 0);
+        if (!amount) {
+          Alert.alert("Pay Again", "This order does not have a valid payable amount.");
+          return;
+        }
+
+        runConfirmedAction("Pay Again", `Pay Rs ${amount.toFixed(2)} from your Crego wallet?`, async () => {
+          const response = await axiosClient.post("/payments/pay-with-wallet", {
+            db_order_id: orderId,
+            amount,
+          });
+          if (!response.data?.success) throw new Error(response.data?.message || "Payment failed.");
+        });
+      }
+    },
+    [openDetails, refreshAfterAction]
+  );
 
   const filtered =
     statusFilter === "all"
@@ -277,6 +529,7 @@ export default function OrdersTab() {
         {filtered.map((order) => {
           const isExpanded = expandedId === order.id;
           const statusColor = getStatusColor(order.chequeStatus);
+          const visibleActions = getVisibleActions(order, activeTab);
           return (
             <TouchableOpacity
               key={order.id}
@@ -329,15 +582,27 @@ export default function OrdersTab() {
 
               {isExpanded && (
                 <View style={styles.expandedSection}>
-                  <TouchableOpacity
-                    style={styles.detailsBtn}
-                    onPress={() => {
-                      setDetailsOrder(order);
-                      setDetailsVisible(true);
-                    }}
-                  >
-                    <Text style={styles.detailsBtnText}>Details</Text>
-                  </TouchableOpacity>
+                  <View style={styles.actionGrid}>
+                    {visibleActions.map((action) => {
+                      const actionStyles = getActionStyle(action);
+                      const loadingKey = `${String(order.raw?.orderId || getRawOrder(order).id || order.id)}:${action}`;
+                      const isActionLoading = actionLoadingId === loadingKey;
+                      return (
+                        <TouchableOpacity
+                          key={action}
+                          style={[styles.actionBtn, actionStyles.button, isActionLoading && styles.actionBtnDisabled]}
+                          onPress={() => runOrderAction(order, action)}
+                          disabled={isActionLoading}
+                        >
+                          {isActionLoading ? (
+                            <ActivityIndicator size="small" color="#1E3A8A" />
+                          ) : (
+                            <Text style={[styles.actionBtnText, actionStyles.text]}>{getActionLabel(action, order)}</Text>
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
               )}
             </TouchableOpacity>
@@ -531,6 +796,42 @@ const styles = StyleSheet.create({
   expandArrow: { fontSize: 13, color: "#059669", fontWeight: "800" },
 
   expandedSection: { marginTop: 10 },
+  actionGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  actionBtn: {
+    minWidth: 92,
+    flexGrow: 1,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    alignItems: "center",
+  },
+  actionBtnText: { fontSize: 12.5, fontWeight: "800" },
+  actionBtnDisabled: { opacity: 0.65 },
+  actionBtnInfo: {
+    backgroundColor: "#EFF6FF",
+    borderColor: "#BFDBFE",
+  },
+  actionBtnInfoText: { color: "#1E3A8A" },
+  actionBtnPrimary: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#A7F3D0",
+  },
+  actionBtnPrimaryText: { color: "#047857" },
+  actionBtnNeutral: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#CBD5E1",
+  },
+  actionBtnNeutralText: { color: "#0F172A" },
+  actionBtnDanger: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+  },
+  actionBtnDangerText: { color: "#DC2626" },
   detailsBtn: {
     backgroundColor: "#EFF6FF",
     borderWidth: 1,

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   View,
@@ -7,7 +7,11 @@ import {
   ScrollView,
   TouchableOpacity,
   Linking,
+  TextInput,
+  ActivityIndicator,
+  Alert,
 } from "react-native";
+import { axiosClient } from "../../../api/axios";
 import InformationCard from "./InformationCard";
 import { CancellationAndRefundStatus } from "./CancellationAndRefundStatus";
 import { ChequeCollectionDetails } from "./ChequeCollectionDetails";
@@ -17,6 +21,21 @@ interface Props {
   onClose: () => void;
   order: any; // full order object from the list API (includes rawData)
   cancelFeeAmount?: number; // optional — pass your app's cancellation fee if you have a fees config/hook
+}
+
+interface Props {
+  initialMode?: "view" | "edit";
+  onSaved?: () => void;
+}
+
+interface EditableChequeRow {
+  id?: string | number;
+  amount: string;
+  depositDate: string;
+  invoiceNo: string;
+  chequeNumber: string;
+  ifscCode: string;
+  accountNumber: string;
 }
 
 function getStatusColor(status: string) {
@@ -65,7 +84,48 @@ function maskAccountNumber(accNo?: string) {
   return `***${accNo.slice(-4)}`;
 }
 
-export default function OrderDetailsModal({ visible, onClose, order, cancelFeeAmount }: Props) {
+const createEditableCheque = (item?: any): EditableChequeRow => ({
+  id: item?.id,
+  amount: String(item?.amount || ""),
+  depositDate: String(item?.deposit_date || ""),
+  invoiceNo: String(item?.invoice_no || ""),
+  chequeNumber: String(item?.cheque_number || ""),
+  ifscCode: String(item?.ifsc_code || "").toUpperCase(),
+  accountNumber: String(item?.account_number || ""),
+});
+
+const isDateInput = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || "").trim());
+
+function getEditValidationError(rows: EditableChequeRow[], pickupDate: string, pickupAddress: string, isGive: boolean) {
+  if (!pickupDate.trim()) return "Pickup date is required.";
+  if (!isDateInput(pickupDate)) return "Pickup date must use YYYY-MM-DD format.";
+  if (!pickupAddress.trim()) return "Pickup address is required.";
+
+  const seenChequeNumbers = new Set<string>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const label = `Cheque #${i + 1}`;
+    const amount = Number(String(row.amount || "").replace(/,/g, ""));
+    if (!Number.isFinite(amount) || amount <= 0) return `${label}: enter a valid amount.`;
+    if (!row.depositDate.trim()) return `${label}: deposit date is required.`;
+    if (!isDateInput(row.depositDate)) return `${label}: deposit date must use YYYY-MM-DD format.`;
+
+    if (isGive) {
+      const chequeNo = row.chequeNumber.trim();
+      const ifsc = row.ifscCode.trim().toUpperCase();
+      const accountNo = row.accountNumber.trim();
+      if (!/^\d{6}$/.test(chequeNo)) return `${label}: enter a valid 6-digit cheque number.`;
+      if (seenChequeNumbers.has(chequeNo)) return `${label}: duplicate cheque number.`;
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) return `${label}: enter a valid IFSC code.`;
+      if (!/^\d{6,18}$/.test(accountNo)) return `${label}: enter a valid account number.`;
+      seenChequeNumbers.add(chequeNo);
+    }
+  }
+
+  return "";
+}
+
+export default function OrderDetailsModal({ visible, onClose, order, cancelFeeAmount, initialMode = "view", onSaved }: Props) {
   if (!order) return null;
 
   const raw = order.rawData || {};

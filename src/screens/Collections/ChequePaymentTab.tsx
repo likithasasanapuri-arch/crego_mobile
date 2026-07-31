@@ -10,23 +10,279 @@ import {
   Platform,
   Alert,
   ActivityIndicator,
+  DeviceEventEmitter,
+  Image,
+  Modal,
 } from "react-native";
-import { axiosClient } from "../../api/axios";
+import type { RouteProp } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
+import * as ImagePicker from "expo-image-picker";
+import DateTimePicker from "@react-native-community/datetimepicker";
+import { axiosClient, setActiveAccount } from "../../api/axios";
+import type { CollectionsBottomTabParamList } from "./CollectionsScreen";
+import { COLORS } from "../../constants/colors";
 
 type PaymentType = "collect" | "give";
+type ChequePaymentTabRouteProp = RouteProp<CollectionsBottomTabParamList, "Cheque Payments">;
 
 interface Contact {
   id: string;
-  name: string;
-  cregoId: string;
-  usedCount: number;
+  name?: string;
+  crego_id: string;
+  cregoId?: string;
+  usage_count?: number;
+  usedCount?: number;
 }
 
-const INITIAL_CONTACTS: Contact[] = [
-  { id: "1", name: "RAVI", cregoId: "CAA0001", usedCount: 8 },
-  { id: "2", name: "IBACO SERVICES", cregoId: "CAA0002", usedCount: 3 },
-  { id: "3", name: "SHARMA TRADERS", cregoId: "CAA0003", usedCount: 12 },
-];
+interface FeeStructure {
+  cancel_fee: number;
+  platform_fee: number;
+  base_cheque_fee: number;
+  additional_cheque_fee: number;
+}
+
+const DEFAULT_FEES: FeeStructure = {
+  cancel_fee: 50,
+  platform_fee: 5,
+  base_cheque_fee: 130,
+  additional_cheque_fee: 65,
+};
+
+const createEmptyCheque = () => ({
+  amount: "",
+  depositDate: "",
+  invoice: "",
+  chequeNo: "",
+  ifscCode: "",
+  accountNumber: "",
+  imageUploaded: false,
+  imageUri: "",
+});
+
+type ChequeRow = ReturnType<typeof createEmptyCheque>;
+
+const pickText = (...values: unknown[]) =>
+  values
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .find(Boolean) || "";
+
+const formatAddress = (address: any) => {
+  if (!address) return "";
+
+  const directAddress = pickText(
+    address.address,
+    address.full_address,
+    address.gst_adress,
+    address.gst_address,
+    address.business_location,
+    address.Aadhaar?.address,
+    address.aadhaar?.address
+  );
+
+  if (directAddress) return directAddress;
+
+  const pin = address.pincode || address.pin_code || address.postal_code;
+  const stateWithPin = address.state && pin ? `${address.state} - ${pin}` : address.state || pin;
+
+  return [
+    address.flat,
+    address.address_line1,
+    address.line1,
+    address.street,
+    address.area,
+    address.address_line2,
+    address.line2,
+    address.city,
+    stateWithPin,
+  ]
+    .filter(Boolean)
+    .join(", ");
+};
+
+const formatBankLabel = (bank: any) => {
+  const bankName = bank?.bank_name || bank?.bankName || bank?.name || "Bank";
+  const accountNo = String(bank?.account_no || bank?.accountNo || bank?.account_number || bank?.maskedAccountNo || "");
+  const suffix = accountNo ? accountNo.slice(-4) : "";
+  return suffix ? `${bankName} - ${suffix}` : bankName;
+};
+
+const getBankId = (bank: any) => String(bank?.id || bank?.bank_account_id || bank?.account_id || bank?.account_no || "");
+
+const getPartyDisplayName = (party: any) =>
+  party?.legalName || party?.businessName || party?.tradeName || party?.contactName || "Party";
+
+const maskAadhaar = (aadhaar: string) => {
+  if (!aadhaar) return "";
+  const clean = String(aadhaar).trim();
+  if (clean.length <= 3) return clean;
+  return `${"x".repeat(clean.length - 3)}${clean.slice(-3)}`;
+};
+
+const getApiErrorMessage = (error: any, fallback: string) =>
+  error?.response?.data?.message ||
+  error?.response?.data?.error ||
+  error?.message ||
+  fallback;
+
+const parseAmountValue = (value: string) => {
+  const amount = Number(String(value || "").replace(/,/g, ""));
+  return Number.isFinite(amount) ? amount : 0;
+};
+
+const toDateOnly = (value: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const formatInputDate = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+const getPickupDateBounds = () => {
+  const now = new Date();
+  const min = new Date(now);
+  if (now.getHours() > 22 || (now.getHours() === 22 && now.getMinutes() >= 30)) {
+    min.setDate(min.getDate() + 2);
+  } else {
+    min.setDate(min.getDate() + 1);
+  }
+  const max = new Date(now.getFullYear(), now.getMonth() + 6, now.getDate());
+  return { min: formatInputDate(min), max: formatInputDate(max) };
+};
+
+const formatDateForDisplay = (value: string) => {
+  const date = toDateOnly(value);
+  if (!date) return value;
+  return `${String(date.getDate()).padStart(2, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${date.getFullYear()}`;
+};
+
+const getDepositDateBounds = (pickupDate: string) => {
+  const base = toDateOnly(pickupDate);
+  if (!base) return { min: "", max: "" };
+  const min = new Date(base);
+  min.setDate(min.getDate() + 7);
+  const max = new Date(base);
+  max.setMonth(max.getMonth() + 6);
+  return { min: formatInputDate(min), max: formatInputDate(max) };
+};
+
+const isWeekendOrHoliday = (value: string) => {
+  const date = toDateOnly(value);
+  if (!date) return false;
+  const fixedNationalHolidays = new Set(["01-01", "01-26", "05-01", "08-15", "10-02", "12-25"]);
+  const monthDay = value.slice(5, 10);
+  return date.getDay() === 0 || date.getDay() === 6 || fixedNationalHolidays.has(monthDay);
+};
+
+const getCtmStatusText = (score: number, meta: any) => {
+  const total = Number(meta?.total || 0);
+  const minStableHistory = Number(meta?.minStableHistory || 10);
+  if (total > 0 && total < minStableHistory) return "Building CREGO Score";
+  if (score >= 90) return "Excellent";
+  if (score >= 75) return "Strong";
+  if (score >= 60) return "Moderate";
+  if (score >= 40) return "High Caution";
+  if (score > 0) return "High Risk";
+  return "No eligible cheques yet";
+};
+
+// Mirrors the web Step3Form's `isRowUnlocked` — each cheque row after the first
+// stays locked until the previous row's required fields are complete. For
+// "give" that also means a cheque image plus valid cheque number/IFSC/account.
+const isChequeRowUnlocked = (
+  index: number,
+  pickupDate: string,
+  chequesData: ChequeRow[],
+  type: PaymentType
+): boolean => {
+  if (!pickupDate.trim()) return false;
+  if (index === 0) return true;
+
+  for (let i = 0; i < index; i++) {
+    const amt = String(chequesData[i]?.amount || "").trim();
+    const dt = String(chequesData[i]?.depositDate || "").trim();
+    if (!amt || !dt) return false;
+
+    if (type === "give") {
+      const hasImage = Boolean(chequesData[i]?.imageUri || chequesData[i]?.imageUploaded);
+      const chqNo = String(chequesData[i]?.chequeNo || "").trim();
+      const ifsc = String(chequesData[i]?.ifscCode || "").trim().toUpperCase();
+      const accountNo = String(chequesData[i]?.accountNumber || "").trim();
+      if (
+        !hasImage ||
+        !/^\d{6}$/.test(chqNo) ||
+        !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc) ||
+        !/^\d{6,18}$/.test(accountNo)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const validateStep3Fields = ({
+  type,
+  selectedBank,
+  pickupDate,
+  pickupAddress,
+  isAuthorized,
+  chequesData,
+}: {
+  type: PaymentType;
+  selectedBank: string;
+  pickupDate: string;
+  pickupAddress: string;
+  isAuthorized: boolean;
+  chequesData: ChequeRow[];
+}) => {
+  if (!selectedBank) {
+    return type === "collect" ? "Please select a deposit bank account." : "Please select a payee bank account.";
+  }
+  if (!pickupDate.trim()) return "Please enter a pickup date.";
+  if (!toDateOnly(pickupDate)) return "Pickup date must use YYYY-MM-DD format.";
+
+  const pickupBounds = getPickupDateBounds();
+  if (pickupDate < pickupBounds.min) return `Pickup date cannot be before ${pickupBounds.min}.`;
+  if (pickupDate > pickupBounds.max) return `Pickup date cannot be after ${pickupBounds.max}.`;
+  if (isWeekendOrHoliday(pickupDate)) return "Pickup date cannot be a weekend or national holiday.";
+
+  if (!pickupAddress.trim()) return "Please enter a pickup address.";
+  if (!isAuthorized) return "Please check the authorization box to proceed.";
+
+  const depositBounds = getDepositDateBounds(pickupDate);
+  const seenChequeNumbers = new Set<string>();
+
+  for (let i = 0; i < chequesData.length; i++) {
+    const row = chequesData[i];
+    const number = i + 1;
+    const amount = parseAmountValue(row.amount);
+
+    if (!row.amount.trim() || amount <= 0) return `Please enter a valid amount for Cheque #${number}.`;
+    if (!row.depositDate.trim()) return `Please enter a deposit date for Cheque #${number}.`;
+    if (!toDateOnly(row.depositDate)) return `Deposit date for Cheque #${number} must use YYYY-MM-DD format.`;
+    if (row.depositDate < depositBounds.min) return `Deposit date for Cheque #${number} must be at least 7 days after pickup.`;
+    if (row.depositDate > depositBounds.max) return `Deposit date for Cheque #${number} cannot be more than 6 months after pickup.`;
+    if (i > 0 && chequesData[i - 1]?.depositDate && row.depositDate < chequesData[i - 1].depositDate) {
+      return `Deposit date for Cheque #${number} cannot be before the previous cheque date.`;
+    }
+
+    if (type === "give") {
+      const chequeNo = row.chequeNo.trim();
+      const ifscCode = row.ifscCode.trim().toUpperCase();
+      const accountNumber = row.accountNumber.trim();
+      if (!row.imageUploaded && !row.imageUri) return `Please upload the cheque image for Cheque #${number}.`;
+      if (!/^\d{6}$/.test(chequeNo)) return `Please enter a valid 6-digit cheque number for Cheque #${number}.`;
+      if (seenChequeNumbers.has(chequeNo)) return `Cheque #${number} uses a duplicate cheque number.`;
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) return `Please enter a valid IFSC code for Cheque #${number}.`;
+      if (!/^\d{6,18}$/.test(accountNumber)) return `Please enter a valid account number for Cheque #${number}.`;
+      seenChequeNumbers.add(chequeNo);
+    }
+  }
+
+  return "";
+};
 
 const THINGS_TO_REMEMBER = [
   {
@@ -49,45 +305,154 @@ const THINGS_TO_REMEMBER = [
   },
 ];
 
-const BANKS = [
-  "Punjab National Bank - 1234",
-  "HDFC Bank - 5678",
-  "State Bank of India - 9012",
-  "ICICI Bank - 3456",
-];
+export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRouteProp }) {
+  const navigation = useNavigation<any>();
 
-export default function ChequePaymentTab() {
   // Navigation / Workflow step: 1 (Search), 2 (Verify Party), 3 (Payment Details)
   const [step, setStep] = useState<number>(1);
 
   // Step 1 States
   const [type, setType] = useState<PaymentType>("collect");
   const [searchValue, setSearchValue] = useState("");
-  const [contacts, setContacts] = useState<Contact[]>(INITIAL_CONTACTS);
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [filteredContacts, setFilteredContacts] = useState<Contact[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [reminderExpanded, setReminderExpanded] = useState(true);
   const [step1Error, setStep1Error] = useState<string | null>(null);
+  const [isContactsLoading, setIsContactsLoading] = useState(false);
+  const [isSearchingParty, setIsSearchingParty] = useState(false);
 
   // Step 3 States
-  const [selectedBank, setSelectedBank] = useState(BANKS[0]);
+  const [selectedBank, setSelectedBank] = useState("");
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [profileBanks, setProfileBanks] = useState<any[]>([]);
+  const [currentUser, setCurrentUser] = useState<any>({});
+  const [pickupAddress, setPickupAddress] = useState("");
+  const [selectedParty, setSelectedParty] = useState<any>(null);
+  const [multipleAccounts, setMultipleAccounts] = useState<any[]>([]);
+  const [selectedAccount, setSelectedAccount] = useState<any>(null);
+  const [fees, setFees] = useState<FeeStructure>(DEFAULT_FEES);
+  const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   const [showBankDropdown, setShowBankDropdown] = useState(false);
-  const [pickupDate, setPickupDate] = useState("24-07-2026");
+  const [pickupDate, setPickupDate] = useState("");
   const [chequeCount, setChequeCount] = useState(1);
   const [singleInvoice, setSingleInvoice] = useState<boolean>(false);
-  const [chequesData, setChequesData] = useState<
-    { amount: string; depositDate: string; chequeNo: string; imageUploaded: boolean }[]
-  >([{ amount: "", depositDate: "30-07-2026", chequeNo: "", imageUploaded: false }]);
+  const [chequesData, setChequesData] = useState<ChequeRow[]>([createEmptyCheque()]);
   const [isAuthorized, setIsAuthorized] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isCtmLoading, setIsCtmLoading] = useState(false);
+  const [isCtmViewed, setIsCtmViewed] = useState(false);
+  const [ctmAccessText, setCtmAccessText] = useState("");
+
+  // Cheque image preview modal state
+  const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+
+  // Date picker state — either the pickup date or one cheque row's deposit date
+  const [activeDatePicker, setActiveDatePicker] = useState<
+    { type: "pickup" } | { type: "deposit"; index: number } | null
+  >(null);
+  const [tempPickedDate, setTempPickedDate] = useState<Date>(new Date());
+
+  const requestedType = route?.params?.type;
+
+  useEffect(() => {
+    if (requestedType === "collect" || requestedType === "give") {
+      setType(requestedType);
+      setStep(1);
+      setStep1Error(null);
+      setSelectedParty(null);
+      setSelectedAccount(null);
+      setMultipleAccounts([]);
+      setIsCtmViewed(false);
+      setCtmAccessText("");
+    }
+  }, [requestedType]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const loadDynamicData = async () => {
+      setIsContactsLoading(true);
+      setInitialLoadError(null);
+
+      try {
+        const [contactsRes, profileRes, feesRes] = await Promise.allSettled([
+          axiosClient.get("/contacts?sortBy=-lastUsed"),
+          axiosClient.get("/auth/profile"),
+          axiosClient.get("/settings/fees"),
+        ]);
+
+        if (!mounted) return;
+
+        if (contactsRes.status === "fulfilled" && contactsRes.value.data?.success) {
+          setContacts(Array.isArray(contactsRes.value.data.data) ? contactsRes.value.data.data : []);
+        }
+
+        if (profileRes.status === "fulfilled") {
+          const profileData = profileRes.value.data;
+          const account = profileData?.accounts?.[0] || {};
+          const user = account.user || profileData?.user || {};
+          setCurrentUser(user);
+          setProfileBanks(profileData?.banks || account.banks || []);
+          await setActiveAccount(
+            String(account.id || user.account_id || ""),
+            String(user.Crego_Id || account.crego_id || "")
+          );
+
+          const defaultAddress = (account.addresses || []).find((addr: any) => addr.is_default) || account.addresses?.[0];
+          setPickupAddress(formatAddress(defaultAddress) || formatAddress(user));
+        }
+
+        if (feesRes.status === "fulfilled") {
+          const feeData = feesRes.value.data?.data || feesRes.value.data;
+          setFees({ ...DEFAULT_FEES, ...feeData });
+        }
+
+        const hasAnyFailure = [contactsRes, profileRes, feesRes].some((res) => res.status === "rejected");
+        if (hasAnyFailure) {
+          setInitialLoadError("Some saved details could not be loaded. You can still continue if required fields are available.");
+        }
+      } catch (error) {
+        if (mounted) setInitialLoadError("Unable to load saved payment details. Please try again.");
+      } finally {
+        if (mounted) setIsContactsLoading(false);
+      }
+    };
+
+    loadDynamicData();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const nextBanks = type === "give" ? selectedParty?.banks || [] : profileBanks;
+    setBankAccounts(nextBanks);
+    const primaryBank = nextBanks.find((bank: any) => bank.is_primary) || nextBanks[0];
+    setSelectedBank(primaryBank ? getBankId(primaryBank) : "");
+    setShowBankDropdown(false);
+  }, [type, selectedParty, profileBanks]);
+
+  useEffect(() => {
+    if (type === "collect") {
+      const defaultPartyAddress =
+        (selectedParty?.addresses || []).find((addr: any) => addr.is_default) ||
+        selectedParty?.addresses?.[0];
+      setPickupAddress(formatAddress(defaultPartyAddress) || formatAddress(selectedParty));
+      return;
+    }
+
+    setPickupAddress((prev) => prev || formatAddress(currentUser));
+  }, [type, selectedParty, currentUser]);
 
   // Filter contacts as user types
   useEffect(() => {
     if (searchValue.trim().length > 0) {
       const filtered = contacts.filter(
         (c) =>
-          c.name.toLowerCase().includes(searchValue.toLowerCase()) ||
-          c.cregoId.toLowerCase().includes(searchValue.toLowerCase())
+          (c.name || "").toLowerCase().includes(searchValue.toLowerCase()) ||
+          c.crego_id.toLowerCase().includes(searchValue.toLowerCase())
       );
       setFilteredContacts(filtered);
       setShowDropdown(true);
@@ -97,6 +462,13 @@ export default function ChequePaymentTab() {
     }
   }, [searchValue, contacts]);
 
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener("cheque:order-placed", () => {
+      resetStep3State();
+    });
+    return () => sub.remove();
+  }, []);
+
   const handleDeleteContact = (id: string, e: any) => {
     e.stopPropagation();
     Alert.alert("Delete Contact", "Are you sure you want to delete this contact?", [
@@ -104,20 +476,73 @@ export default function ChequePaymentTab() {
       {
         text: "Delete",
         style: "destructive",
-        onPress: () => {
-          setContacts(contacts.filter((c) => c.id !== id));
+        onPress: async () => {
+          try {
+            await axiosClient.delete(`/contacts/${id}`);
+            setContacts((prev) => prev.filter((c) => c.id !== id));
+          } catch (error: any) {
+            Alert.alert("Delete Failed", error.response?.data?.message || "Could not delete this contact.");
+          }
         },
       },
     ]);
   };
 
-  const handleSelectContact = (contact: Contact) => {
-    setSearchValue(contact.cregoId);
+  const renderThingsToRemember = () => (
+    <View style={styles.reminderCard}>
+      <TouchableOpacity
+        style={styles.reminderHeader}
+        onPress={() => setReminderExpanded((prev) => !prev)}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.reminderTitle}>Things to Remember</Text>
+        <Text style={styles.reminderChevron}>{reminderExpanded ? "▲" : "▼"}</Text>
+      </TouchableOpacity>
+
+      {reminderExpanded && (
+        <View style={styles.reminderBody}>
+          {THINGS_TO_REMEMBER.map((item, index) => (
+            <View key={index} style={styles.reminderItem}>
+              <View style={styles.bulletDot} />
+              <Text style={styles.reminderText}>
+                {item.text}
+                <Text style={styles.reminderHighlight}>{item.highlight}</Text>
+                {item.after ? item.after : ""}
+              </Text>
+            </View>
+          ))}
+
+          {/* How To Book */}
+          <View style={styles.howToSection}>
+            <Text style={styles.howToTitle}>How to Book a Pickup?</Text>
+            <TouchableOpacity
+              style={styles.howToVideoBox}
+              activeOpacity={0.8}
+              onPress={() => {
+                // Navigate to tutorial or open youtube link
+              }}
+            >
+              <Text style={styles.howToVideoIcon}>▶</Text>
+              <Text style={styles.howToVideoText}>Watch Tutorial Video</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+
+  const handleSelectContact = async (contact: Contact) => {
+    setSearchValue(contact.crego_id);
     setShowDropdown(false);
     setStep1Error(null);
+    try {
+      await axiosClient.post(`/contacts/${contact.id}/use`);
+    } catch {
+      // Usage tracking is non-blocking.
+    }
   };
 
-  const handleStep1Continue = () => {
+  const handleStep1Continue = async () => {
     const cleanVal = searchValue.trim().toUpperCase();
     const isValidId = /^[A-Z]{3}\d{4}$/.test(cleanVal);
     const isValidPhone = /^\d{10}$/.test(cleanVal);
@@ -128,7 +553,32 @@ export default function ChequePaymentTab() {
     }
 
     setStep1Error(null);
-    setStep(2);
+    setIsSearchingParty(true);
+    try {
+      const response = await axiosClient.get(`/auth/search?q=${encodeURIComponent(cleanVal)}`);
+      const result = response.data;
+
+      if (!result?.success || !result.data) {
+        setStep1Error("Mobile number or Crego ID not found.");
+        return;
+      }
+
+      if (result.data.multiple && Array.isArray(result.data.accounts)) {
+        setMultipleAccounts(result.data.accounts);
+        setSelectedAccount(null);
+        setSelectedParty(null);
+      } else {
+        setMultipleAccounts([]);
+        setSelectedAccount(null);
+        setSelectedParty(result.data);
+      }
+
+      setStep(2);
+    } catch (error: any) {
+      setStep1Error(error.response?.data?.message || "Mobile number or Crego ID not found.");
+    } finally {
+      setIsSearchingParty(false);
+    }
   };
 
   // Adjust cheque data rows based on counter
@@ -140,7 +590,7 @@ export default function ChequePaymentTab() {
     if (diff > 0) {
       const newRows = [...chequesData];
       for (let i = 0; i < diff; i++) {
-        newRows.push({ amount: "", depositDate: "30-07-2026", chequeNo: "", imageUploaded: false });
+        newRows.push(createEmptyCheque());
       }
       setChequesData(newRows);
     } else if (diff < 0) {
@@ -154,106 +604,266 @@ export default function ChequePaymentTab() {
     setChequesData(updated);
   };
 
+  // ─── Cheque image capture (camera or gallery, with built-in crop) ───
+  // Mirrors the web app's CameraCapture + SimpleCropper flow, adapted to
+  // native pickers so cropping happens in the OS-provided editor.
+  const captureChequeImage = async (index: number, source: "camera" | "library") => {
+    try {
+      const permission =
+        source === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission Required",
+          `Please allow ${source === "camera" ? "camera" : "photo library"} access to attach the cheque image.`
+        );
+        return;
+      }
+
+      const result =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync({ allowsEditing: true, quality: 0.8 })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ImagePicker.MediaTypeOptions.Images,
+              allowsEditing: true,
+              quality: 0.8,
+            });
+
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+
+      const uri = result.assets[0].uri;
+      const updated = [...chequesData];
+      updated[index] = { ...updated[index], imageUri: uri, imageUploaded: true };
+      setChequesData(updated);
+    } catch (error) {
+      Alert.alert("Upload Failed", "Could not attach the cheque image. Please try again.");
+    }
+  };
+
+  const pickChequeImage = (index: number) => {
+    Alert.alert("Cheque Image", "Choose how you'd like to add the cheque photo", [
+      { text: "Take Photo", onPress: () => captureChequeImage(index, "camera") },
+      { text: "Choose from Gallery", onPress: () => captureChequeImage(index, "library") },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  // ─── Date pickers ───
+  const getPickupPickerBounds = () => {
+    const bounds = getPickupDateBounds();
+    return {
+      min: toDateOnly(bounds.min) || new Date(),
+      max: toDateOnly(bounds.max) || new Date(),
+    };
+  };
+
+  const getDepositPickerBounds = (index: number) => {
+    const bounds = getDepositDateBounds(pickupDate);
+    const boundsMin = toDateOnly(bounds.min);
+    const boundsMax = toDateOnly(bounds.max);
+    const prevDate = index > 0 ? toDateOnly(chequesData[index - 1]?.depositDate || "") : null;
+    const min = prevDate && boundsMin && prevDate > boundsMin ? prevDate : boundsMin;
+    return { min: min || new Date(), max: boundsMax || new Date() };
+  };
+
+  const openPickupDatePicker = () => {
+    const bounds = getPickupPickerBounds();
+    setTempPickedDate(toDateOnly(pickupDate) || bounds.min);
+    setActiveDatePicker({ type: "pickup" });
+  };
+
+  const openDepositDatePicker = (index: number) => {
+    if (!pickupDate.trim()) {
+      Alert.alert("Pickup Date Required", "Please select a pickup date first.");
+      return;
+    }
+    const bounds = getDepositPickerBounds(index);
+    setTempPickedDate(toDateOnly(chequesData[index]?.depositDate || "") || bounds.min);
+    setActiveDatePicker({ type: "deposit", index });
+  };
+
+  const applyPickedDate = (date: Date, picker = activeDatePicker) => {
+    if (!picker) return;
+    const formatted = formatInputDate(date);
+
+    if (picker.type === "pickup") {
+      setPickupDate(formatted);
+      // Clear any deposit dates that fall outside the newly recalculated bounds,
+      // same behavior as the web app's handlePickupDateChange.
+      const bounds = getDepositDateBounds(formatted);
+      setChequesData((prev) =>
+        prev.map((row) => {
+          if (!row.depositDate) return row;
+          if (row.depositDate < bounds.min || row.depositDate > bounds.max) {
+            return { ...row, depositDate: "" };
+          }
+          return row;
+        })
+      );
+    } else {
+      handleChequeDataChange(picker.index, "depositDate", formatted);
+    }
+  };
+
+  const handleDatePickerChange = (event: any, selectedDate?: Date) => {
+    if (Platform.OS === "android") {
+      const picker = activeDatePicker;
+      setActiveDatePicker(null);
+      if (event.type !== "set" || !selectedDate) return;
+      applyPickedDate(selectedDate, picker);
+      return;
+    }
+    // iOS: keep the picker open and just track the in-progress selection
+    // until the user taps Done.
+    if (selectedDate) setTempPickedDate(selectedDate);
+  };
+
+  const confirmIosDatePicker = () => {
+    applyPickedDate(tempPickedDate);
+    setActiveDatePicker(null);
+  };
+
   // Calculate totals
   const totalChequeAmount = chequesData.reduce((sum, item) => {
-    const amt = parseFloat(item.amount) || 0;
+    const amt = parseFloat(String(item.amount || "").replace(/,/g, "")) || 0;
     return sum + amt;
   }, 0);
 
-  const handlingFee = 130.0;
-  const platformFee = 5.0;
-  const totalPayable = totalChequeAmount + handlingFee + platformFee;
+  const handlingFee = Number(fees.base_cheque_fee || 0);
+  const additionalCheques = Math.max(0, chequeCount - 1);
+  const deliveryFee = additionalCheques * Number(fees.additional_cheque_fee || 0);
+  const platformFee = Number(fees.platform_fee || 0);
+  const totalPayable = handlingFee + deliveryFee + platformFee;
 
-  const handleCreateOrder = async () => {
-    if (!isAuthorized) {
-      Alert.alert("Authorization Required", "Please check the authorization box to proceed.");
-      return;
-    }
-    // Validate fields inside step 3
-    for (let i = 0; i < chequesData.length; i++) {
-      if (!chequesData[i].amount || !chequesData[i].chequeNo) {
-        Alert.alert("Missing Fields", `Please fill in all details for Cheque #${i + 1}`);
+  const buildOrderPayload = () => {
+    const orderData = {
+      payment_type: type,
+      payee_data: selectedParty,
+      bank_account_id: selectedBank,
+      pickup_date: pickupDate,
+      pickup_address: pickupAddress.trim(),
+      is_single_invoice: singleInvoice ? "Yes" : "No",
+      num_cheques: chequeCount,
+      total_amount: totalChequeAmount,
+      total_payable: totalPayable,
+      pickup_consent: true,
+    };
+
+    const sharedInvoice = singleInvoice ? chequesData[0]?.invoice || "" : "";
+    const cheques = chequesData.map((c) => ({
+      amount: String(c.amount || "").replace(/,/g, "").trim(),
+      date: c.depositDate,
+      invoice: singleInvoice ? sharedInvoice : c.invoice || "",
+      chequeNumber: c.chequeNo.trim(),
+      ifscCode: c.ifscCode.trim().toUpperCase(),
+      accountNumber: c.accountNumber.trim(),
+    }));
+
+    return { orderData, cheques };
+  };
+
+  const resetStep3State = () => {
+    setStep(1);
+    setSearchValue("");
+    setSelectedParty(null);
+    setSelectedAccount(null);
+    setMultipleAccounts([]);
+    setSelectedBank("");
+    setPickupDate("");
+    setChequeCount(1);
+    setSingleInvoice(false);
+    setChequesData([createEmptyCheque()]);
+    setIsAuthorized(false);
+    setShowBankDropdown(false);
+    setIsCtmViewed(false);
+    setCtmAccessText("");
+  };
+
+  const handleViewCtmScore = async () => {
+    if (!selectedParty) return;
+    setIsCtmLoading(true);
+    try {
+      const score = Number(selectedParty.ctmScore ?? selectedParty.ctm_score ?? 0);
+      const meta = selectedParty.ctmScoreMeta || selectedParty.ctm_score_meta || {};
+      const statusRes = await axiosClient.get("/ctm/status");
+      const status = statusRes.data || {};
+
+      if (!status.success || !status.allowed) {
+        Alert.alert(
+          "CTM View Limit Reached",
+          status.message || "Your free CTM views are finished for this month. Please use the web app to unlock unlimited CTM views."
+        );
         return;
       }
-    }
 
-    setIsLoading(true);
-    try {
-      // 1. Initialize Order
-      const orderData = {
-        payment_type: type,
-        payee_data: {
-          cregoId: searchValue,
-          businessName: "IBACO SERVICES",
-          contactName: "IBACO SERVICES",
-          ownerName: "IBACO SERVICES",
-          email: "info@ibaco.com",
-          accountType: "business"
-        },
-        bank_account_id: "1",
-        pickup_date: pickupDate,
-        pickup_address: "Plot No. 36,37, Ground Floor, Nivan Industries, Parawada, Chettivanipalem, Gajuwaka, Visakhapatnam, Andhra Pradesh, 531021",
-        is_single_invoice: singleInvoice ? "Yes" : "No",
-        num_cheques: chequeCount,
-        total_amount: totalChequeAmount,
-        total_payable: totalPayable,
-        pickup_consent: true
-      };
-
-      const cheques = chequesData.map((c, idx) => ({
-        amount: c.amount,
-        date: c.depositDate,
-        invoice: `INV-${100 + idx}`,
-        chequeNumber: c.chequeNo,
-        ifscCode: "HDFC0001234",
-        accountNumber: "1234567890"
-      }));
-
-      const initResponse = await axiosClient.post("/payments/initialize-order", {
-        orderData,
-        cheques
-      });
-
-      if (!initResponse.data?.success) {
-        throw new Error(initResponse.data?.message || "Failed to initialize order.");
+      if (!isCtmViewed && !status.isSubscribed) {
+        const recordRes = await axiosClient.post("/ctm/record-view");
+        const recordData = recordRes.data || {};
+        if (!recordData.success) {
+          Alert.alert("CTM Score", recordData.message || "Could not record this CTM view.");
+          return;
+        }
+        setCtmAccessText(
+          typeof recordData.remainingFree === "number"
+            ? `${recordData.remainingFree} free CTM views left this month`
+            : ""
+        );
+      } else if (status.isSubscribed) {
+        setCtmAccessText("Unlimited CTM views active");
+      } else if (typeof status.remainingFree === "number") {
+        setCtmAccessText(`${status.remainingFree} free CTM views left this month`);
       }
 
-      const dbOrderId = initResponse.data.db_order_id;
-
-      // 2. Pay using Wallet
-      const payResponse = await axiosClient.post("/payments/pay-with-wallet", {
-        db_order_id: dbOrderId,
-        amount: totalPayable
-      });
-
-      if (!payResponse.data?.success) {
-        throw new Error(payResponse.data?.message || "Wallet payment failed.");
-      }
-
-      setIsLoading(false);
-      Alert.alert(
-        "Order Placed Successfully 🎉",
-        `Your cheque pickup request has been scheduled for ${pickupDate}.\nOrder ID: ${dbOrderId}\nOrder Total: ₹${totalPayable.toFixed(2)}`,
-        [
-          {
-            text: "View Orders",
-            onPress: () => {
-              // Reset state and go back to step 1
-              setStep(1);
-              setSearchValue("");
-              setType("collect");
-            },
-          },
-        ]
-      );
-    } catch (err: any) {
-      setIsLoading(false);
-      console.log("Create Order Error:", err);
-      Alert.alert(
-        "Order Placement Failed",
-        err.response?.data?.message || err.message || "Something went wrong while placing your order. Please try again."
-      );
+      setIsCtmViewed(true);
+      Alert.alert("CTM Score Details", `Score: ${score}/100\nRating: ${getCtmStatusText(score, meta)}`);
+    } catch (error: any) {
+      Alert.alert("CTM Score", getApiErrorMessage(error, "Unable to load CTM score right now."));
+    } finally {
+      setIsCtmLoading(false);
     }
+  };
+
+  // Validates Step 3, then hands off to the PaymentMethod screen (mirrors the
+  // web app's separate Step4Payment step) instead of completing the order here.
+  const handleContinueToPayment = () => {
+    if (!selectedParty) {
+      Alert.alert("Party Required", "Please verify the party details before continuing.");
+      setStep(1);
+      return;
+    }
+
+    const validationMessage = validateStep3Fields({
+      type,
+      selectedBank,
+      pickupDate,
+      pickupAddress,
+      isAuthorized,
+      chequesData,
+    });
+    if (validationMessage) {
+      Alert.alert("Check Details", validationMessage);
+      return;
+    }
+
+    const { orderData, cheques } = buildOrderPayload();
+    const chequeImages =
+      type === "give" ? chequesData.map((row) => ({ uri: row.imageUri || null })) : [];
+
+    navigation.navigate("PaymentMethod", {
+      totalAmount: totalPayable,
+      orderData,
+      cheques,
+      chequeImages,
+      numCheques: chequeCount,
+      handlingFee,
+      deliveryFee,
+      platformFee,
+      additionalCheques,
+      perChequeRate: Number(fees.additional_cheque_fee || 0),
+      pickupDate,
+    });
   };
 
   // Render Functions for Steps
@@ -324,7 +934,7 @@ export default function ChequePaymentTab() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.dropdownName}>{contact.name}</Text>
                     <Text style={styles.dropdownSub}>
-                      {contact.cregoId} • Used {contact.usedCount}x
+                      {contact.crego_id || contact.cregoId} • Used {contact.usage_count ?? contact.usedCount ?? 0}x
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -358,168 +968,238 @@ export default function ChequePaymentTab() {
         </View>
 
         {/* Things to Remember Card */}
-        <View style={styles.reminderCard}>
-          <TouchableOpacity
-            style={styles.reminderHeader}
-            onPress={() => setReminderExpanded((v) => !v)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.reminderTitle}>Things to Remember</Text>
-            <Text style={styles.reminderChevron}>{reminderExpanded ? "▲" : "▼"}</Text>
-          </TouchableOpacity>
-
-          {reminderExpanded && (
-            <View style={styles.reminderBody}>
-              {THINGS_TO_REMEMBER.map((item, idx) => (
-                <View key={idx} style={styles.reminderItem}>
-                  <View style={styles.bulletDot} />
-                  <Text style={styles.reminderText}>
-                    {item.text}
-                    <Text style={styles.reminderHighlight}>{item.highlight}</Text>
-                    {item.after ? <Text style={styles.reminderText}>{item.after}</Text> : null}
-                  </Text>
-                </View>
-              ))}
-
-              {/* How to Book */}
-              <View style={styles.howToSection}>
-                <Text style={styles.howToTitle}>How to Book a Pickup?</Text>
-                <View style={styles.howToVideoBox}>
-                  <Text style={styles.howToVideoIcon}>▶</Text>
-                  <Text style={styles.howToVideoText}>Watch Tutorial Video</Text>
-                </View>
-              </View>
-            </View>
-          )}
-        </View>
+        {renderThingsToRemember()}
       </View>
     );
   };
 
   const renderStep2 = () => {
+    const accounts = multipleAccounts.length > 0 ? multipleAccounts : selectedParty ? [selectedParty] : [];
+    const activeParty = multipleAccounts.length > 0 ? selectedAccount : selectedParty;
+    const canContinue = Boolean(activeParty && !activeParty.isOwnAccount);
+
     return (
-      <View style={styles.card}>
-        <Text style={styles.verificationTitle}>Verify Party Details</Text>
+      <>
+        {/* Heading */}
+        <View style={styles.verifyContainer}>
+          <Text style={styles.verificationTitle}>Verify Party Details</Text>
 
-        <View style={styles.verifiedRow}>
-          <Text style={styles.verifiedLabel}>Legal Name :</Text>
-          <Text style={styles.verifiedValue}>IBACO SERVICES</Text>
+          {/* Party Card */}
+          {accounts.map((account, idx) => {
+            const isSelected = activeParty?.cregoId === account.cregoId;
+
+            return (
+              <TouchableOpacity
+                key={account.cregoId || idx}
+                activeOpacity={0.85}
+                style={[
+                  styles.partyCard,
+                  isSelected && styles.partyCardSelected,
+                  account.isOwnAccount && styles.partyCardDisabled,
+                ]}
+                onPress={() => {
+                  if (multipleAccounts.length > 0) {
+                    setSelectedAccount(account);
+                  }
+                }}
+              >
+                {account.type === "business" ? (
+                  <>
+                    {(account.legalName || account.businessName) && (
+                      <View style={styles.verifiedRow}>
+                        <Text style={styles.verifiedLabel}>Legal Name :</Text>
+                        <Text style={styles.verifiedValue}>{account.legalName || account.businessName}</Text>
+                      </View>
+                    )}
+
+                    {(account.tradeName || account.businessName) && (
+                      <View style={styles.verifiedRow}>
+                        <Text style={styles.verifiedLabel}>Trade Name :</Text>
+                        <Text style={styles.verifiedValue}>{account.tradeName || account.businessName}</Text>
+                      </View>
+                    )}
+
+                    {account.ownerName &&
+                      String(account.ownerName).trim().toLowerCase() !==
+                        String(account.legalName || account.businessName || "").trim().toLowerCase() && (
+                        <View style={styles.verifiedRow}>
+                          <Text style={styles.verifiedLabel}>Owner Name :</Text>
+                          <Text style={styles.verifiedValue}>{account.ownerName}</Text>
+                        </View>
+                      )}
+
+                    {account.gstin && (
+                      <View style={styles.verifiedRow}>
+                        <Text style={styles.verifiedLabel}>GSTIN Number :</Text>
+                        <Text style={styles.verifiedValue}>{account.gstin}</Text>
+                      </View>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {account.contactName && (
+                      <View style={styles.verifiedRow}>
+                        <Text style={styles.verifiedLabel}>Name :</Text>
+                        <Text style={styles.verifiedValue}>{account.contactName}</Text>
+                      </View>
+                    )}
+
+                    {account.aadhaar && (
+                      <View style={styles.verifiedRow}>
+                        <Text style={styles.verifiedLabel}>Aadhaar Number :</Text>
+                        <Text style={styles.verifiedValue}>{maskAadhaar(account.aadhaar)}</Text>
+                      </View>
+                    )}
+                  </>
+                )}
+
+                <View style={styles.verifiedRow}>
+                  <Text style={styles.verifiedLabel}>Crego ID :</Text>
+                  <Text style={styles.verifiedValue}>{account.cregoId}</Text>
+                </View>
+
+                <View style={styles.verifiedRow}>
+                  <Text style={styles.verifiedLabel}>Address :</Text>
+                  <Text style={styles.verifiedValue}>{formatAddress(account)}</Text>
+                </View>
+
+                {account.isOwnAccount && (
+                  <Text style={styles.errorText}>This is your own account. You cannot use it for this transaction.</Text>
+                )}
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        <View style={styles.verifiedRow}>
-          <Text style={styles.verifiedLabel}>Trade Name :</Text>
-          <Text style={styles.verifiedValue}>IBACO SERVICES</Text>
-        </View>
-
-        <View style={styles.verifiedRow}>
-          <Text style={styles.verifiedLabel}>GSTIN Number :</Text>
-          <Text style={styles.verifiedValue}>37AAGFI2277K1Z1</Text>
-        </View>
-
-        <View style={styles.verifiedRow}>
-          <Text style={styles.verifiedLabel}>Address :</Text>
-          <Text style={styles.verifiedValue}>
-            7-8-38, 3RD FLOOR, RK CHAMBERS, CHETTIVANIPALEM, GAJUWAKA, Visakhapatnam, Andhra Pradesh,
-            530026
-          </Text>
-        </View>
-
+        {/* Continue */}
         <TouchableOpacity
-          style={styles.continueBtn}
-          onPress={() => setStep(3)}
-          activeOpacity={0.8}
+          style={[styles.continueBtn, !canContinue && styles.continueBtnDisabled]}
+          disabled={!canContinue}
+          onPress={() => {
+            if (activeParty) {
+              setSelectedParty(activeParty);
+              setIsCtmViewed(false);
+              setCtmAccessText("");
+              setStep(3);
+            }
+          }}
         >
           <Text style={styles.continueBtnText}>Continue</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.backBtnWhite}
-          onPress={() => setStep(1)}
-          activeOpacity={0.8}
-        >
+        {/* Go Back */}
+        <TouchableOpacity style={styles.backBtnWhite} onPress={() => setStep(1)}>
           <Text style={styles.backBtnText}>Go Back</Text>
         </TouchableOpacity>
-      </View>
+
+        {/* Reminder */}
+        {renderThingsToRemember()}
+      </>
     );
   };
 
   const renderStep3 = () => {
+    const selectedBankObj = bankAccounts.find((bank) => getBankId(bank) === selectedBank);
+    const selectedBankLabel = selectedBankObj ? formatBankLabel(selectedBankObj) : "Select bank account";
+
     return (
       <View>
         {/* Receiver Info */}
         <View style={styles.card}>
-          <Text style={styles.sectionHeader}>Receiver Information</Text>
+          <Text style={styles.sectionHeader}>{type === "collect" ? "Payer Information" : "Receiver Information"}</Text>
 
           <View style={styles.verifiedRow}>
-            <Text style={styles.verifiedLabel}>Legal Name :</Text>
-            <Text style={styles.verifiedValue}>IBACO SERVICES</Text>
+            <Text style={styles.verifiedLabel}>{selectedParty?.type === "business" ? "Legal Name :" : "Name :"}</Text>
+            <Text style={styles.verifiedValue}>{getPartyDisplayName(selectedParty)}</Text>
           </View>
 
-          <View style={styles.verifiedRow}>
-            <Text style={styles.verifiedLabel}>Trade Name :</Text>
-            <Text style={styles.verifiedValue}>IBACO SERVICES</Text>
-          </View>
+          {selectedParty?.tradeName || selectedParty?.businessName ? (
+            <View style={styles.verifiedRow}>
+              <Text style={styles.verifiedLabel}>Trade Name :</Text>
+              <Text style={styles.verifiedValue}>{selectedParty.tradeName || selectedParty.businessName}</Text>
+            </View>
+          ) : null}
 
-          <View style={styles.verifiedRow}>
-            <Text style={styles.verifiedLabel}>GSTIN Number :</Text>
-            <Text style={styles.verifiedValue}>37AAGFI2277K1Z1</Text>
-          </View>
+          {selectedParty?.gstin ? (
+            <View style={styles.verifiedRow}>
+              <Text style={styles.verifiedLabel}>GSTIN Number :</Text>
+              <Text style={styles.verifiedValue}>{selectedParty.gstin}</Text>
+            </View>
+          ) : null}
 
           <View style={styles.verifiedRow}>
             <Text style={styles.verifiedLabel}>Address :</Text>
-            <Text style={styles.verifiedValue}>
-              7-8-38, 3RD FLOOR, RK CHAMBERS, CHETTIVANIPALEM, GAJUWAKA, Visakhapatnam, Andhra Pradesh,
-              530026
-            </Text>
+            <Text style={styles.verifiedValue}>{formatAddress(selectedParty) || "Address not available"}</Text>
           </View>
 
           <TouchableOpacity
-            style={styles.ctmScoreBtn}
-            onPress={() => Alert.alert("CTM Score Details", "CTM Rating: Excellent (Score: 76)")}
+            style={[styles.ctmScoreBtn, isCtmLoading && styles.ctmScoreBtnDisabled]}
+            onPress={handleViewCtmScore}
+            disabled={isCtmLoading}
           >
-            <Text style={styles.ctmScoreBtnText}>View CTM Score</Text>
+            {isCtmLoading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.ctmScoreBtnText}>{isCtmViewed ? "View CTM Score Again" : "View CTM Score"}</Text>
+            )}
           </TouchableOpacity>
+          {isCtmViewed ? (
+            <View style={styles.ctmScoreDetails}>
+              <Text style={styles.ctmScoreValue}>
+                {Number(selectedParty?.ctmScore ?? selectedParty?.ctm_score ?? 0)}/100
+              </Text>
+              <Text style={styles.ctmScoreStatus}>
+                {getCtmStatusText(
+                  Number(selectedParty?.ctmScore ?? selectedParty?.ctm_score ?? 0),
+                  selectedParty?.ctmScoreMeta || selectedParty?.ctm_score_meta || {}
+                )}
+              </Text>
+              {ctmAccessText ? <Text style={styles.ctmAccessText}>{ctmAccessText}</Text> : null}
+            </View>
+          ) : null}
         </View>
 
         {/* Cheque Payment Details Form */}
         <View style={styles.card}>
           <Text style={styles.sectionHeader}>Cheque Payment Details</Text>
 
-          {/* Select Receiver Bank A/C */}
-          <Text style={styles.fieldLabel}>Select Receiver Bank A/C</Text>
+          {/* Select Bank A/C */}
+          <Text style={styles.fieldLabel}>{type === "collect" ? "Select Deposit Bank A/C" : "Select Payee Bank A/C"}</Text>
           <TouchableOpacity
             style={styles.dropdownSelector}
             onPress={() => setShowBankDropdown(!showBankDropdown)}
           >
-            <Text style={styles.dropdownSelectorText}>{selectedBank}</Text>
+            <Text style={styles.dropdownSelectorText}>{selectedBankLabel}</Text>
             <Text style={styles.dropdownArrow}>▼</Text>
           </TouchableOpacity>
 
           {showBankDropdown && (
             <View style={styles.bankDropdownWrap}>
-              {BANKS.map((b) => (
+              {bankAccounts.length > 0 ? bankAccounts.map((b) => (
                 <TouchableOpacity
-                  key={b}
+                  key={getBankId(b)}
                   style={styles.bankDropdownItem}
                   onPress={() => {
-                    setSelectedBank(b);
+                    setSelectedBank(getBankId(b));
                     setShowBankDropdown(false);
                   }}
                 >
-                  <Text style={styles.bankDropdownText}>{b}</Text>
+                  <Text style={styles.bankDropdownText}>{formatBankLabel(b)}</Text>
                 </TouchableOpacity>
-              ))}
+              )) : (
+                <Text style={styles.bankDropdownText}>No bank accounts available</Text>
+              )}
             </View>
           )}
 
           {/* Select Pickup Date */}
           <Text style={styles.fieldLabel}>Select Pickup Date</Text>
-          <TextInput
-            style={styles.input}
-            value={pickupDate}
-            onChangeText={setPickupDate}
-            placeholder="DD-MM-YYYY"
-          />
+          <TouchableOpacity style={styles.dateInputBtn} onPress={openPickupDatePicker} activeOpacity={0.7}>
+            <Text style={pickupDate ? styles.dateInputText : styles.dateInputPlaceholder}>
+              {pickupDate ? formatDateForDisplay(pickupDate) : "Select pickup date"}
+            </Text>
+            <Text style={styles.calendarIcon}>📅</Text>
+          </TouchableOpacity>
 
           {/* Number of Cheques to be Collected counter */}
           <View style={styles.counterRow}>
@@ -569,43 +1249,95 @@ export default function ChequePaymentTab() {
             <Text style={[styles.tableCol, { flex: 1 }]}>Sl.No</Text>
             <Text style={[styles.tableCol, { flex: 2.5 }]}>Cheque Amt. (₹)</Text>
             <Text style={[styles.tableCol, { flex: 2.5 }]}>Deposit Date</Text>
-            <Text style={[styles.tableCol, { flex: 2.5 }]}>Cheque Image *</Text>
-            <Text style={[styles.tableCol, { flex: 2.5 }]}>Cheque No.</Text>
+            <Text style={[styles.tableCol, { flex: 2.5 }]}>Invoice</Text>
+            {type === "give" ? <Text style={[styles.tableCol, { flex: 2.5 }]}>Cheque Image</Text> : null}
+            {type === "give" ? <Text style={[styles.tableCol, { flex: 2.5 }]}>Cheque No.</Text> : null}
           </View>
 
-          {chequesData.map((row, idx) => (
-            <View key={idx} style={styles.tableDataRow}>
-              <Text style={[styles.tableColVal, { flex: 1, textAlign: "center" }]}>{idx + 1}</Text>
-              <TextInput
-                style={[styles.tableInput, { flex: 2.5 }]}
-                placeholder="eg: 5000"
-                keyboardType="numeric"
-                value={row.amount}
-                onChangeText={(v) => handleChequeDataChange(idx, "amount", v)}
-              />
-              <TextInput
-                style={[styles.tableInput, { flex: 2.5 }]}
-                value={row.depositDate}
-                onChangeText={(v) => handleChequeDataChange(idx, "depositDate", v)}
-              />
-              <TouchableOpacity
-                style={[styles.imageUploadCell, { flex: 2.5 }]}
-                onPress={() => {
-                  const updated = [...chequesData];
-                  updated[idx].imageUploaded = !updated[idx].imageUploaded;
-                  setChequesData(updated);
-                }}
-              >
-                <Text style={styles.uploadCellText}>{row.imageUploaded ? "✓ Uploaded" : "📎 Upload"}</Text>
-              </TouchableOpacity>
-              <TextInput
-                style={[styles.tableInput, { flex: 2.5 }]}
-                placeholder="Enter Cheque No."
-                value={row.chequeNo}
-                onChangeText={(v) => handleChequeDataChange(idx, "chequeNo", v)}
-              />
-            </View>
-          ))}
+          {chequesData.map((row, idx) => {
+            const unlocked = isChequeRowUnlocked(idx, pickupDate, chequesData, type);
+            return (
+              <React.Fragment key={idx}>
+                <View style={[styles.tableDataRow, !unlocked && styles.rowLocked]}>
+                  <Text style={[styles.tableColVal, { flex: 1, textAlign: "center" }]}>{idx + 1}</Text>
+                  <TextInput
+                    style={[styles.tableInput, { flex: 2.5 }]}
+                    placeholder="eg: 5000"
+                    keyboardType="numeric"
+                    editable={unlocked}
+                    value={row.amount}
+                    onChangeText={(v) => handleChequeDataChange(idx, "amount", v)}
+                  />
+                  <TouchableOpacity
+                    style={[styles.tableInput, { flex: 2.5 }, !unlocked && styles.cellDisabled]}
+                    disabled={!unlocked}
+                    onPress={() => openDepositDatePicker(idx)}
+                  >
+                    <Text style={row.depositDate ? styles.tableDateText : styles.tableDatePlaceholder}>
+                      {row.depositDate ? formatDateForDisplay(row.depositDate) : "Select date"}
+                    </Text>
+                  </TouchableOpacity>
+                  {type === "give" ? (
+                    <TouchableOpacity
+                      style={[styles.imageUploadCell, { flex: 2.5 }, !unlocked && styles.cellDisabled]}
+                      disabled={!unlocked}
+                      onPress={() => {
+                        if (row.imageUri) {
+                          setPreviewIndex(idx);
+                          setPreviewImageUri(row.imageUri);
+                        } else {
+                          pickChequeImage(idx);
+                        }
+                      }}
+                    >
+                      {row.imageUri ? (
+                        <Image source={{ uri: row.imageUri }} style={styles.chequeThumbnail} />
+                      ) : (
+                        <Text style={styles.uploadCellText}>📎 Upload</Text>
+                      )}
+                    </TouchableOpacity>
+                  ) : null}
+                  <TextInput
+                    style={[styles.tableInput, { flex: 2.5 }]}
+                    placeholder={type === "give" ? "Cheque No." : "Invoice No."}
+                    editable={unlocked}
+                    value={type === "give" ? row.chequeNo : row.invoice}
+                    onChangeText={(v) => handleChequeDataChange(idx, type === "give" ? "chequeNo" : "invoice", v)}
+                  />
+                </View>
+                {!unlocked && idx > 0 ? (
+                  <Text style={styles.lockedHint}>Complete Cheque #{idx} to unlock Cheque #{idx + 1}</Text>
+                ) : null}
+              </React.Fragment>
+            );
+          })}
+
+          {type === "give"
+            ? chequesData.map((row, idx) => {
+                const unlocked = isChequeRowUnlocked(idx, pickupDate, chequesData, type);
+                return (
+                  <View key={`give-details-${idx}`} style={[styles.giveDetailsBlock, !unlocked && styles.rowLocked]}>
+                    <Text style={styles.giveDetailsTitle}>Cheque #{idx + 1} bank details</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="IFSC Code"
+                      editable={unlocked}
+                      value={row.ifscCode}
+                      autoCapitalize="characters"
+                      onChangeText={(v) => handleChequeDataChange(idx, "ifscCode", v.toUpperCase())}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Account Number"
+                      editable={unlocked}
+                      value={row.accountNumber}
+                      keyboardType="numeric"
+                      onChangeText={(v) => handleChequeDataChange(idx, "accountNumber", v)}
+                    />
+                  </View>
+                );
+              })
+            : null}
         </View>
 
         {/* Pickup Address Card */}
@@ -619,10 +1351,13 @@ export default function ChequePaymentTab() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.addressHeaderLabel}>Default Address</Text>
-              <Text style={styles.addressBody}>
-                Plot No. 36,37, Ground Floor, Nivan Industries, Parawada, Chettivanipalem, Gajuwaka,
-                Visakhapatnam, Andhra Pradesh, 531021
-              </Text>
+              <TextInput
+                style={[styles.input, styles.addressInput]}
+                multiline
+                value={pickupAddress}
+                onChangeText={setPickupAddress}
+                placeholder="Enter pickup address"
+              />
             </View>
           </View>
         </View>
@@ -647,6 +1382,13 @@ export default function ChequePaymentTab() {
             <Text style={styles.feeLabel}>Cheque Handling Fee</Text>
             <Text style={styles.feeVal}>₹{handlingFee.toFixed(2)}</Text>
           </View>
+
+          {additionalCheques > 0 ? (
+            <View style={styles.feeRow}>
+              <Text style={styles.feeLabel}>Additional Cheques ({additionalCheques} x ₹{Number(fees.additional_cheque_fee || 0).toFixed(2)})</Text>
+              <Text style={styles.feeVal}>₹{deliveryFee.toFixed(2)}</Text>
+            </View>
+          ) : null}
 
           <View style={styles.feeRow}>
             <Text style={styles.feeLabel}>Platform Fee</Text>
@@ -677,16 +1419,12 @@ export default function ChequePaymentTab() {
 
           {/* Action Buttons */}
           <TouchableOpacity
-            style={[styles.continueBtn, (!isAuthorized || isLoading) && styles.continueBtnDisabled]}
-            onPress={handleCreateOrder}
-            disabled={!isAuthorized || isLoading}
+            style={[styles.continueBtn, !isAuthorized && styles.continueBtnDisabled]}
+            onPress={handleContinueToPayment}
+            disabled={!isAuthorized}
             activeOpacity={0.8}
           >
-            {isLoading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Text style={styles.continueBtnText}>Continue to Payment</Text>
-            )}
+            <Text style={styles.continueBtnText}>Continue to Payment</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -702,18 +1440,117 @@ export default function ChequePaymentTab() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView
-        style={styles.container}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+    <>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView
+          style={styles.container}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {step === 1 && renderStep1()}
+          {step === 2 && renderStep2()}
+          {step === 3 && renderStep3()}
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Cheque image preview modal — mirrors the web app's preview + retake dialog */}
+      <Modal
+        visible={!!previewImageUri}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setPreviewImageUri(null);
+          setPreviewIndex(null);
+        }}
       >
-        {step === 1 && renderStep1()}
-        {step === 2 && renderStep2()}
-        {step === 3 && renderStep3()}
-        <View style={{ height: 40 }} />
-      </ScrollView>
-    </KeyboardAvoidingView>
+        <View style={styles.previewBackdrop}>
+          <View style={styles.previewCard}>
+            <Text style={styles.previewTitle}>Cheque Preview</Text>
+            {previewImageUri ? (
+              <Image source={{ uri: previewImageUri }} style={styles.previewImage} resizeMode="contain" />
+            ) : null}
+            <View style={styles.previewActions}>
+              <TouchableOpacity
+                style={styles.previewCloseBtn}
+                onPress={() => {
+                  setPreviewImageUri(null);
+                  setPreviewIndex(null);
+                }}
+              >
+                <Text style={styles.previewCloseText}>Close</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.previewRetakeBtn}
+                onPress={() => {
+                  const idx = previewIndex;
+                  setPreviewImageUri(null);
+                  setPreviewIndex(null);
+                  if (idx !== null) pickChequeImage(idx);
+                }}
+              >
+                <Text style={styles.previewRetakeText}>Retake</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Date picker */}
+      {activeDatePicker && Platform.OS === "android" && (
+        <DateTimePicker
+          value={tempPickedDate}
+          mode="date"
+          display="default"
+          minimumDate={
+            activeDatePicker.type === "pickup"
+              ? getPickupPickerBounds().min
+              : getDepositPickerBounds(activeDatePicker.index).min
+          }
+          maximumDate={
+            activeDatePicker.type === "pickup"
+              ? getPickupPickerBounds().max
+              : getDepositPickerBounds(activeDatePicker.index).max
+          }
+          onChange={handleDatePickerChange}
+        />
+      )}
+
+      {activeDatePicker && Platform.OS === "ios" && (
+        <Modal transparent animationType="slide" onRequestClose={() => setActiveDatePicker(null)}>
+          <View style={styles.datePickerBackdrop}>
+            <View style={styles.datePickerCard}>
+              <DateTimePicker
+                value={tempPickedDate}
+                mode="date"
+                display="spinner"
+                themeVariant="light"
+                style={styles.iosDatePicker}
+                minimumDate={
+                  activeDatePicker.type === "pickup"
+                    ? getPickupPickerBounds().min
+                    : getDepositPickerBounds(activeDatePicker.index).min
+                }
+                maximumDate={
+                  activeDatePicker.type === "pickup"
+                    ? getPickupPickerBounds().max
+                    : getDepositPickerBounds(activeDatePicker.index).max
+                }
+                onChange={handleDatePickerChange}
+              />
+              <View style={styles.datePickerActions}>
+                <TouchableOpacity style={styles.datePickerCancelBtn} onPress={() => setActiveDatePicker(null)}>
+                  <Text style={styles.datePickerCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.datePickerDoneBtn} onPress={confirmIosDatePicker}>
+                  <Text style={styles.datePickerDoneText}>Done</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -803,16 +1640,17 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   continueBtn: {
-    backgroundColor: "#4ADE80",
+    backgroundColor: COLORS.green,
     borderRadius: 10,
     height: 48,
     justifyContent: "center",
     alignItems: "center",
     marginHorizontal: 14,
+    marginTop: 20,
     marginBottom: 14,
   },
   continueBtnDisabled: {
-    backgroundColor: "#D1D5DB",
+    backgroundColor: COLORS.slate300,
   },
   continueBtnText: {
     fontSize: 15,
@@ -981,6 +1819,10 @@ const styles = StyleSheet.create({
   howToVideoText: { fontSize: 13, fontWeight: "600", color: "#4B5563" },
 
   /* Step 2 & 3 Verification Details */
+  verifyContainer: {
+    marginHorizontal: 14,
+    marginTop: 14,
+  },
   verificationTitle: {
     fontSize: 16,
     fontWeight: "800",
@@ -1021,10 +1863,37 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: 6,
   },
+  ctmScoreBtnDisabled: {
+    opacity: 0.7,
+  },
   ctmScoreBtnText: {
     color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "700",
+  },
+  ctmScoreDetails: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+  },
+  ctmScoreValue: {
+    fontSize: 22,
+    fontWeight: "900",
+    color: "#1D4ED8",
+  },
+  ctmScoreStatus: {
+    marginTop: 2,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  ctmAccessText: {
+    marginTop: 4,
+    fontSize: 11,
+    color: "#4B5563",
   },
 
   /* Dropdown Selector */
@@ -1179,6 +2048,20 @@ const styles = StyleSheet.create({
     borderBottomColor: "#F3F4F6",
     gap: 4,
   },
+  rowLocked: {
+    opacity: 0.45,
+  },
+  cellDisabled: {
+    opacity: 0.6,
+  },
+  lockedHint: {
+    fontSize: 10,
+    color: "#9CA3AF",
+    fontStyle: "italic",
+    marginTop: -4,
+    marginBottom: 6,
+    paddingHorizontal: 4,
+  },
   tableColVal: {
     fontSize: 12,
     fontWeight: "700",
@@ -1203,11 +2086,31 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     justifyContent: "center",
     alignItems: "center",
+    overflow: "hidden",
+  },
+  chequeThumbnail: {
+    width: "100%",
+    height: 36,
+    borderRadius: 4,
   },
   uploadCellText: {
     fontSize: 10,
     fontWeight: "700",
     color: "#6D28D9",
+  },
+  giveDetailsBlock: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: "#F9FAFB",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    gap: 8,
+  },
+  giveDetailsTitle: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#374151",
   },
 
   /* Pickup Address Section */
@@ -1253,6 +2156,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: "#374151",
     lineHeight: 16,
+  },
+  addressInput: {
+    minHeight: 80,
+    textAlignVertical: "top",
   },
 
   /* Summary Panel at Bottom of Step 3 */
@@ -1353,5 +2260,162 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: "#4B5563",
     lineHeight: 16,
+  },
+
+  partyCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    padding: 16,
+    marginBottom: 12,
+    shadowColor: "#000",
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  partyCardSelected: {
+    borderColor: "#4ADE80",
+  },
+  partyCardDisabled: {
+    opacity: 0.7,
+  },
+
+  /* Cheque image preview modal */
+  previewBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15,23,42,0.85)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  previewCard: {
+    width: "100%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+  },
+  previewTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#0F172A",
+    marginBottom: 12,
+  },
+  previewImage: {
+    width: "100%",
+    height: 260,
+    borderRadius: 10,
+    backgroundColor: "#F1F5F9",
+  },
+  previewActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+    marginTop: 16,
+  },
+  previewCloseBtn: {
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  previewCloseText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#64748B",
+  },
+  previewRetakeBtn: {
+    backgroundColor: "#3B82F6",
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  previewRetakeText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+
+  /* Date picker fields */
+  dateInputBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: "#FFFFFF",
+  },
+  dateInputText: {
+    fontSize: 14,
+    color: "#1F2937",
+    fontWeight: "600",
+  },
+  dateInputPlaceholder: {
+    fontSize: 14,
+    color: "#9CA3AF",
+  },
+  calendarIcon: {
+    fontSize: 16,
+  },
+  tableDateText: {
+    fontSize: 11,
+    color: "#1F2937",
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  tableDatePlaceholder: {
+    fontSize: 10,
+    color: "#9CA3AF",
+    textAlign: "center",
+  },
+  datePickerBackdrop: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(15,23,42,0.4)",
+  },
+  datePickerCard: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingBottom: 20,
+  },
+  iosDatePicker: {
+    width: "100%",
+    height: 216,
+  },
+  datePickerActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+  },
+  datePickerCancelBtn: {
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  datePickerCancelText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#64748B",
+  },
+  datePickerDoneBtn: {
+    backgroundColor: "#3B82F6",
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  datePickerDoneText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
 });

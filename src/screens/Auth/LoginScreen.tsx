@@ -13,7 +13,6 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { setAuthToken, getApiUrl } from "../../api/axios";
-import { Ionicons } from "@expo/vector-icons";
 
 type RootStackParamList = {
   Landing: undefined;
@@ -275,11 +274,7 @@ export default function LoginScreen() {
                   onPress={() => setSecureText(!secureText)}
                   activeOpacity={0.7}
                 >
-                  <Ionicons
-                    name={secureText ? "eye-off-outline" : "eye-outline"}
-                    size={20}
-                    color="#6B7280"
-                  />
+                  <Text style={styles.eyeButtonText}>{secureText ? "Show" : "Hide"}</Text>
                 </TouchableOpacity>
               </View>
             </>
@@ -418,6 +413,11 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     justifyContent: "center",
     alignItems: "center",
+  },
+  eyeButtonText: {
+    color: "#6B7280",
+    fontSize: 12,
+    fontWeight: "700",
   },
   errorBanner: {
     flexDirection: "row",

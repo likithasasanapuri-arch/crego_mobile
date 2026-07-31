@@ -6,7 +6,6 @@ import {
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
 import { axiosClient, setAuthToken } from "../../api/axios";
-import { Ionicons } from "@expo/vector-icons";
 import type { RootStackParamList } from "../../navigation/AppNavigator";
 
 type Props = NativeStackScreenProps<RootStackParamList, "SignupPassword">;
@@ -100,7 +99,7 @@ export default function SignupPasswordScreen() {
               secureTextEntry={!showPwd}
             />
             <TouchableOpacity onPress={() => setShowPwd(!showPwd)} style={s.eyeBtn}>
-              <Ionicons name={showPwd ? "eye-outline" : "eye-off-outline"} size={20} color="#6B7280" />
+              <Text style={s.eyeText}>{showPwd ? "Hide" : "Show"}</Text>
             </TouchableOpacity>
           </View>
 
@@ -109,10 +108,9 @@ export default function SignupPasswordScreen() {
             <View style={s.rules}>
               {RULES.map(r => (
                 <View key={r.label} style={s.ruleRow}>
-                  <Ionicons
-                    name={r.test(password) ? "checkmark-circle" : "ellipse-outline"}
-                    size={14} color={r.test(password) ? "#10B981" : "#D1D5DB"}
-                  />
+                  <Text style={[s.ruleIcon, r.test(password) && s.ruleIconPassed]}>
+                    {r.test(password) ? "OK" : "-"}
+                  </Text>
                   <Text style={[s.ruleText, r.test(password) && s.ruleTextPassed]}>{r.label}</Text>
                 </View>
               ))}
@@ -127,7 +125,7 @@ export default function SignupPasswordScreen() {
               secureTextEntry={!showConfirm}
             />
             <TouchableOpacity onPress={() => setShowConfirm(!showConfirm)} style={s.eyeBtn}>
-              <Ionicons name={showConfirm ? "eye-outline" : "eye-off-outline"} size={20} color="#6B7280" />
+              <Text style={s.eyeText}>{showConfirm ? "Hide" : "Show"}</Text>
             </TouchableOpacity>
           </View>
           {confirm.length > 0 && !passwordsMatch && (
@@ -165,8 +163,11 @@ const s = StyleSheet.create({
   pwdRow: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#D1D5DB", borderRadius: 12, backgroundColor: "#FAFAFA", marginBottom: 8 },
   pwdInput: { flex: 1, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: "#111827" },
   eyeBtn: { paddingHorizontal: 12 },
+  eyeText: { color: "#6B7280", fontSize: 12, fontWeight: "700" },
   rules: { backgroundColor: "#F9FAFB", borderRadius: 10, padding: 10, marginBottom: 12 },
   ruleRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 },
+  ruleIcon: { width: 20, color: "#D1D5DB", fontSize: 10, fontWeight: "800" },
+  ruleIconPassed: { color: "#10B981" },
   ruleText: { fontSize: 12, color: "#9CA3AF" },
   ruleTextPassed: { color: "#10B981" },
   matchError: { color: "#EF4444", fontSize: 12, fontWeight: "600", marginBottom: 8 },

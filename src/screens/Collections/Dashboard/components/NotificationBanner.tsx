@@ -5,59 +5,68 @@ interface NotificationBannerProps {
   acceptCount: number;
   uploadOrdersCount: number;
   uploadChequesCount: number;
+  isExpanded?: boolean;
   onViewAll: () => void;
+  expandedContent?: React.ReactNode;
 }
 
 const NotificationBanner: React.FC<NotificationBannerProps> = ({
   acceptCount,
   uploadOrdersCount,
   uploadChequesCount,
+  isExpanded,
   onViewAll,
+  expandedContent,
 }) => {
   const total = acceptCount + uploadOrdersCount;
   if (total === 0) return null;
 
   return (
-    <View style={styles.banner}>
-      <View style={styles.bellWrap}>
-        <Text style={styles.bellIcon}>🔔</Text>
-        <View style={styles.dot} />
-      </View>
-
-      <View style={styles.textCol}>
-        <Text style={styles.title}>
-          {total} action{total > 1 ? "s" : ""} need your attention
-        </Text>
-        <View style={styles.subRow}>
-          {acceptCount > 0 && (
-            <Text style={styles.subText}>
-              ⚠️ {acceptCount} order{acceptCount > 1 ? "s" : ""} waiting for approval
-            </Text>
-          )}
-          {acceptCount > 0 && uploadOrdersCount > 0 && <Text style={styles.divider}>·</Text>}
-          {uploadOrdersCount > 0 && (
-            <Text style={styles.subText}>
-              📤 {uploadChequesCount} cheque{uploadChequesCount > 1 ? "s" : ""} need
-              {uploadChequesCount === 1 ? "s" : ""} upload
-            </Text>
-          )}
+    <View style={styles.wrap}>
+      <View style={styles.banner}>
+        <View style={styles.bellWrap}>
+          <Text style={styles.bellIcon}>!</Text>
+          <View style={styles.dot} />
         </View>
-      </View>
 
-      <TouchableOpacity onPress={onViewAll} style={styles.cta} activeOpacity={0.8}>
-        <Text style={styles.ctaText}>View All ↗</Text>
-      </TouchableOpacity>
+        <View style={styles.textCol}>
+          <Text style={styles.title}>
+            {total} action{total > 1 ? "s" : ""} need your attention
+          </Text>
+          <View style={styles.subRow}>
+            {acceptCount > 0 && (
+              <Text style={styles.subText}>
+                {acceptCount} order{acceptCount > 1 ? "s" : ""} waiting for approval
+              </Text>
+            )}
+            {acceptCount > 0 && uploadOrdersCount > 0 && <Text style={styles.divider}>-</Text>}
+            {uploadOrdersCount > 0 && (
+              <Text style={styles.subText}>
+                {uploadChequesCount} cheque{uploadChequesCount > 1 ? "s" : ""} need
+                {uploadChequesCount === 1 ? "s" : ""} upload
+              </Text>
+            )}
+          </View>
+        </View>
+
+        <TouchableOpacity onPress={onViewAll} style={styles.cta} activeOpacity={0.8}>
+          <Text style={styles.ctaText}>{isExpanded ? "Hide" : "View All"}</Text>
+        </TouchableOpacity>
+      </View>
+      {isExpanded && expandedContent ? expandedContent : null}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  wrap: {
+    marginHorizontal: 16,
+    marginTop: 12,
+  },
   banner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    marginHorizontal: 16,
-    marginTop: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     backgroundColor: "#fff9f5",
@@ -77,7 +86,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  bellIcon: { fontSize: 18 },
+  bellIcon: { fontSize: 18, fontWeight: "800", color: "#f97316" },
   dot: {
     position: "absolute",
     top: 4,

@@ -1,80 +1,137 @@
-// dashboard-types.ts
-// Shared types for the mobile Dashboard, mirroring the web app's dashboard-types.ts
-// so the same backend payloads can be mapped the same way on both platforms.
+// ─ Shared Types for Dashboard Components ──────────────────────────────────
 
-export type DashboardTab = "receivables" | "payables";
+export type DashboardDrawerMode = 'view' | 'pay' | 'accept' | 'reject' | 'preview' | 'edit' | 'upload' | 'cancel';
 
-export type DashboardDrawerMode =
-  | "view"
-  | "edit"
-  | "accept"
-  | "reject"
-  | "preview"
-  | "upload"
-  | "pay"
-  | "cancel"
-  | "details";
+export type OrderType = 'receive' | 'send';
+
+export type DashboardTab = 'receivables' | 'payables';
+
+export type FulfillmentStatus = 'fulfilled' | 'partial' | null;
+
+export interface ChequeItem {
+    amount?: number | string | null;
+    deposit_date?: string | null;
+    front_image_url?: string | null;
+    cheque_number?: string | null;
+    chequeNumber?: string | null;
+}
+
+export interface PayeeData {
+    cregoId?: string;
+    businessName?: string;
+    contactName?: string;
+    ownerName?: string;
+}
+
+export interface OrderRawData {
+    createdAt?: string;
+    total_amount?: number | string;
+    total_payable?: number | string;
+    num_cheques?: number;
+    pickup_date?: string;
+    lifecycle_stage?: string;
+    payment_status?: string;
+    admin_review_status?: string;
+    updatedAt?: string;
+    statusMeta?: {
+        canEdit?: boolean;
+        canUpload?: boolean;
+        canDownloadLabel?: boolean;
+        shipmentId?: string | number;
+        deliveryReference?: string | number | null;
+        labelUrl?: string | null;
+        deliveryDisplayStatus?: string | null;
+        deliveryRemoteStatus?: string | null;
+        deliveryRemoteStatusId?: string | number | null;
+        [key: string]: unknown;
+    };
+    delivery_metadata?: {
+        shiprocket_shipment_id?: string | number;
+        shipment_id?: string | number;
+        velocity_shipment_id?: string | number;
+        velocity_order_id?: string | number;
+        velocity_requested_order_id?: string | number;
+        awb_code?: string | number;
+        label_url?: string;
+        last_remote_status?: string;
+        last_remote_status_id?: string | number;
+    };
+    ChequeItems?: ChequeItem[];
+    payeeData?: PayeeData;
+    StatusHistory?: Array<Record<string, unknown>>;
+    statusHistory?: Array<Record<string, unknown>>;
+    [key: string]: unknown;
+}
 
 export interface DashboardOrder {
-  orderId: string;
-  orderNum?: string;
-  customerName: string;
-  cregoId?: string;
-  numCheques: number;
-  totalAmount: string; // formatted, e.g. "₹45,000"
-  totalAmountValue: number; // raw numeric value, used for chart/stat math
-  depositDate: string; // formatted label, e.g. "18-07-2026" or "Pending"
-  chequeStage: string; // human label, e.g. "Awaiting Approval"
-  stage: string; // raw backend stage key, e.g. "request_created"
-  waitingOn?: string; // who the order is currently waiting on
-  actions: string[]; // action keys this row supports, e.g. ["accept","reject"]
-  orderType: "collect" | "give";
-  accountId?: string | number;
-  rawData: any; // original backend order payload
+    slNo?: string;
+    customerName: string;
+    orderType?: OrderType;
+    numCheques: number;
+    totalAmount: string;
+    depositDate: string;
+    chequeStage: string;
+    waitingOn: string;
+    actions?: string[];
+    orderId?: string;
+    orderNum?: string;
+    cregoId?: string;
+    lifecycleStage?: string;
+    fulfillmentStatus?: FulfillmentStatus;
+    rawData?: OrderRawData;
 }
 
 export interface ChecklistItem {
-  label: string;
-  complete: boolean;
+    label: string;
+    complete: boolean;
 }
 
 export interface ShopAccount {
-  id: string | number;
-  name: string;
-  cregoId?: string;
-  isBusiness?: boolean;
-  ctmScore?: number;
-  walletBalance?: number;
+    id?: string | number;
+    name: string;
+    cregoId?: string;
+    ctmScore?: number;
 }
 
-export interface NotificationCounts {
-  acceptCount: number;
-  uploadOrdersCount: number;
-  uploadChequesCount: number;
+export interface OrderStatusCount {
+    completed: number;
+    cancelled: number;
+    pendingPayment: number;
 }
 
-export const DASHBOARD_COLORS = {
-  green: "#16a34a",
-  darkGreen: "#166534",
-  red: "#ef4444",
-  orange: "#f97316",
-  blue: "#3b82f6",
-  amber: "#f59e0b",
-  slate: "#64748b",
+export interface ChartDataPoint {
+    label: string;
+    value: number;
+}
+
+// ─ Dashboard color constants ──────────────────────────────────────────────
+export const DASHBOARD_TABLE_COLORS = {
+    darkGreen: '#166534',
+    green: '#16a34a',
+    sectionHeaderBg: '#eef8f2',
+    sectionHeaderText: '#2f8f5b',
+    lightGreen: '#f0fdf4',
+    borderGreen: '#86efac',
+    hoverGreen: '#dcfce7',
+    danger: '#ef4444',
+    dangerLight: '#fee2e2'
+} as const;
+
+// ─ MUI Table styling ──────────────────────────────────────────────────────
+export const dashboardTableHeadSx = {
+    bgcolor: DASHBOARD_TABLE_COLORS.lightGreen,
+    '& .MuiTableCell-root': {
+        bgcolor: DASHBOARD_TABLE_COLORS.lightGreen
+    }
 };
 
-// Action keys recognized by the action-button row. Anything else is dropped
-// so an unexpected backend value never renders a broken/blank button.
-export const KNOWN_DASHBOARD_ACTIONS = [
-  "edit",
-  "accept",
-  "reject",
-  "preview",
-  "upload",
-  "pay",
-  "download_label",
-  "cancel",
-  "details",
-] as const;
+export const dashboardTableHeadCellSx = {
+    fontWeight: 700,
+    fontSize: '12px',
+    bgcolor: DASHBOARD_TABLE_COLORS.lightGreen
+};
 
-export type DashboardActionKey = (typeof KNOWN_DASHBOARD_ACTIONS)[number];
+export const dashboardMiniHeadCellSx = {
+    fontWeight: 700,
+    fontSize: '11px'
+};
