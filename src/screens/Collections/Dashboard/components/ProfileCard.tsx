@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, Image, TouchableOpacity, Linking, StyleSheet, Alert } from 'react-native';
 import { Camera, BadgeCheck, CircleUserRound, MapPin, ArrowUpRight } from 'lucide-react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { formatCregoId } from '../utils/formatCregoId';
 import { COLORS, RADIUS } from '../../../../constants/colors';
 
@@ -75,8 +76,22 @@ const ProfileCard: React.FC<ProfileCardProps> = ({
             : `${process.env.EXPO_PUBLIC_UPLOADS_URL}${user.shop_image_url}`
         : null;
 
-    const pickImage = async (_onPicked: (uri: string) => Promise<void>) => {
-        Alert.alert('Image upload unavailable', 'Install expo-image-picker to enable profile image uploads.');
+    const pickImage = async (onPicked: (uri: string) => Promise<void>) => {
+        const result = await launchImageLibrary({ mediaType: 'photo', quality: 0.8 });
+        if (result.didCancel || !result.assets || result.assets.length === 0) return;
+
+        const uri = result.assets[0]?.uri;
+        if (!uri) {
+            Alert.alert('Image upload failed', 'Could not read the selected image.');
+            return;
+        }
+
+        try {
+            await onPicked(uri);
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : 'Failed to upload image.';
+            Alert.alert('Image upload failed', message);
+        }
     };
 
     return (

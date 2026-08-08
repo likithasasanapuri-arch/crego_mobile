@@ -294,27 +294,64 @@ const DashboardScreen = () => {
     );
 
     const profileChecklist = useMemo((): ChecklistItem[] => {
-        const hasGstVerification = Boolean(user?.Gstin?.gstin_number || user?.Aadhaar?.adhaar_no || user?.Aadhaar?.full_name);
-        const hasPhoneAndEmail = Boolean(user?.PhoneNumber && user?.email);
+        const hasValue = (...values: unknown[]) => values.some((value) => {
+            if (typeof value === 'string') return value.trim().length > 0;
+            return Boolean(value);
+        });
+
+        const gst = user?.Gstin || user?.gst || currentAccount?.Gstin || currentAccount?.user?.Gstin || profile?.user?.Gstin;
+        const aadhaar = user?.Aadhaar || user?.aadhaar || currentAccount?.Aadhaar || currentAccount?.user?.Aadhaar || profile?.Aadhaar || profile?.user?.Aadhaar;
+        const hasIdentityVerification = isBusiness
+            ? hasValue(gst?.gstin_number, gst?.gstin, gst?.bussiness_name, gst?.business_name, user?.gstin)
+            : hasValue(
+                aadhaar?.adhaar_no,
+                aadhaar?.aadhar_no,
+                aadhaar?.aadhaar_no,
+                aadhaar?.full_name,
+                aadhaar?.verified,
+                user?.adhaar_no,
+                user?.aadhar_no,
+                user?.aadhaar_no,
+                user?.aadhar_number,
+                user?.aadhaar_number
+            );
+        const hasPhoneAndEmail = hasValue(user?.PhoneNumber, user?.phone_number) && hasValue(user?.email);
 
         const accountBanks = Array.isArray(currentAccount?.banks) && currentAccount.banks.length > 0;
         const profileBanks = Array.isArray(profile?.banks) && profile!.banks!.length > 0;
         const userBanks = Array.isArray(currentAccount?.user?.banks) && currentAccount.user.banks.length > 0;
-        const singleBank = Boolean(profile?.bank || currentAccount?.bank || currentAccount?.user?.bank);
+        const singleBank = hasValue(profile?.bank, currentAccount?.bank, currentAccount?.user?.bank);
         const acctBanksCount = Number((currentAccount as any)?.banks_count || 0);
         const profBanksCount = Number((profile as any)?.banks_count || 0);
-        const hasBankFlag = Boolean(currentAccount?.hasBank || profile?.hasBank || acctBanksCount > 0 || profBanksCount > 0);
+        const hasBankFlag = hasValue(
+            currentAccount?.hasBank,
+            currentAccount?.has_bank,
+            profile?.hasBank,
+            (profile as any)?.has_bank,
+            acctBanksCount > 0,
+            profBanksCount > 0
+        );
         const hasBankAccount = accountBanks || profileBanks || userBanks || singleBank || hasBankFlag;
 
-        const hasBookedFirstCheque = combinedOrders.length > 0;
+        const hasBookedFirstCheque = Boolean(
+            (currentAccount as any)?.hasBookedFirstCheque ||
+            (currentAccount as any)?.has_booked_first_cheque ||
+            (currentAccount as any)?.hasOrders ||
+            (profile as any)?.hasBookedFirstCheque ||
+            (profile as any)?.has_booked_first_cheque ||
+            (profile as any)?.hasOrders ||
+            combinedOrders.length > 0 ||
+            receivables.length > 0 ||
+            payables.length > 0
+        );
 
         return [
-            { label: isBusiness ? 'Gst Verification' : 'Aadhaar Verification', complete: hasGstVerification },
+            { label: isBusiness ? 'GST Verification' : 'Aadhaar Verification', complete: hasIdentityVerification },
             { label: 'Mobile & Email Verification', complete: hasPhoneAndEmail },
             { label: 'Adding a Bank Account', complete: hasBankAccount },
             { label: 'Booking First Cheque pickup', complete: hasBookedFirstCheque },
         ];
-    }, [combinedOrders.length, currentAccount?.banks, profile?.banks, currentAccount?.user, isBusiness, user?.Aadhaar, user?.Gstin, user?.PhoneNumber, user?.email]);
+    }, [combinedOrders.length, receivables.length, payables.length, currentAccount, profile, isBusiness, user?.Aadhaar, user?.Gstin, user?.PhoneNumber, user?.email]);
 
     const savedCtmScore = Number(user?.ctm_score ?? user?.ctmScore ?? currentAccount?.ctm_score ?? currentAccount?.ctmScore ?? 0);
     const [ctmScore, setCtmScore] = useState(savedCtmScore);

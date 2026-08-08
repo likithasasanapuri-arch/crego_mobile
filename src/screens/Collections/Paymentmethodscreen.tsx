@@ -14,6 +14,16 @@ import RazorpayCheckout from "react-native-razorpay";
 import { axiosClient } from "../../api/axios";
 import { COLORS } from "../../constants/colors";
 
+const formatIndianNumber = (val: string): string => {
+  const num = val.replace(/,/g, "");
+  if (!num || isNaN(Number(num))) return val;
+  const [intPart, decPart] = num.split(".");
+  const lastThree = intPart.slice(-3);
+  const rest = intPart.slice(0, -3);
+  const formatted = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + (rest ? "," : "") + lastThree;
+  return decPart !== undefined ? formatted + "." + decPart : formatted;
+};
+
 type PaymentMethodKey = "online" | "wallet";
 
 interface ChequeImageParam {
@@ -254,7 +264,7 @@ export default function PaymentMethodScreen() {
                 <Text style={styles.methodSub}>{m.sub}</Text>
                 {m.key === "wallet" && (
                   <Text style={[styles.walletBalanceText, disabled && styles.walletBalanceLow]}>
-                    Available Balance: ₹{walletBalance.toFixed(2)}
+                    Available Balance: ₹{formatIndianNumber(walletBalance.toFixed(2))}
                   </Text>
                 )}
               </View>
@@ -281,7 +291,7 @@ export default function PaymentMethodScreen() {
 
         <View style={styles.summaryRow}>
           <Text style={styles.feeLabel}>Cheque Handling Fee</Text>
-          <Text style={styles.feeValue}>₹{handlingFee.toFixed(2)}</Text>
+          <Text style={styles.feeValue}>₹{formatIndianNumber(handlingFee.toFixed(2))}</Text>
         </View>
 
         {additionalCheques > 0 && (
@@ -289,20 +299,20 @@ export default function PaymentMethodScreen() {
             <Text style={styles.feeLabel}>
               Additional Cheques ({additionalCheques} × ₹{perChequeRate})
             </Text>
-            <Text style={styles.feeValue}>₹{deliveryFee.toFixed(2)}</Text>
+            <Text style={styles.feeValue}>₹{formatIndianNumber(deliveryFee.toFixed(2))}</Text>
           </View>
         )}
 
         <View style={styles.summaryRow}>
           <Text style={styles.feeLabel}>Platform Fee</Text>
-          <Text style={styles.feeValue}>₹{platformFee.toFixed(2)}</Text>
+          <Text style={styles.feeValue}>₹{formatIndianNumber(platformFee.toFixed(2))}</Text>
         </View>
 
         <View style={styles.dashedDivider} />
 
         <View style={styles.summaryRow}>
           <Text style={styles.totalLabel}>Total to Pay</Text>
-          <Text style={styles.totalValue}>₹{totalAmount.toFixed(2)}</Text>
+          <Text style={styles.totalValue}>₹{formatIndianNumber(totalAmount.toFixed(2))}</Text>
         </View>
 
         <TouchableOpacity
@@ -314,7 +324,7 @@ export default function PaymentMethodScreen() {
           {isProcessing ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            <Text style={styles.payBtnText}>Pay ₹{totalAmount.toFixed(2)}</Text>
+            <Text style={styles.payBtnText}>Pay ₹{formatIndianNumber(totalAmount.toFixed(2))}</Text>
           )}
         </TouchableOpacity>
 

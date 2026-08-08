@@ -14,7 +14,9 @@ import {
   Linking,
 } from "react-native";
 import { axiosClient } from "../../../api/axios";
-import OrderDetailsModal from "./OrderDetailsModal"; // adjust path to wherever you saved it
+import OrderDetailsModal from "./OrderDetailsModal";
+import EditOrderModal from "./EditOrderModal";
+import DateRequestModal from "./DateRequestModal";
 
 type OrderTab = "receivables" | "payables";
 type StatusFilterKey = "all" | "scheduled" | "picked_up" | "delivered" | "cancelled";
@@ -35,7 +37,7 @@ interface OrderRow {
   orderTime: string;
   actions: string[];
   lifecycleStage?: string;
-  raw: any; // full original order object (rawData, payeeData, statusMeta, etc.) — used by the details modal
+  raw: any;
 }
 
 const STATUS_FILTERS: { key: StatusFilterKey; label: string }[] = [
@@ -71,6 +73,7 @@ const KNOWN_ACTIONS = [
   "download_label",
   "cancel",
   "details",
+  "request_date_change",
 ];
 
 function getRawOrder(order: OrderRow) {
@@ -123,18 +126,43 @@ function getShipmentLabelId(order: OrderRow) {
   );
 }
 
+function isCreatorGiveOrder(order: OrderRow, activeTab: OrderTab) {
+  const raw = getRawOrder(order);
+  return raw.payment_type === "give" && activeTab === "payables";
+}
+
+function hasPendingDateChangeRequestForMe(order: OrderRow) {
+  const raw = getRawOrder(order);
+  const history = raw.statusHistory || [];
+  const latestDateChangeRequest = Array.isArray(history) ? [...history].reverse().find((h: any) => h.metadata?.type === "deposit_date_change_request") : null;
+  return Boolean(latestDateChangeRequest && !latestDateChangeRequest.metadata?.applied && (order.actions || []).includes("accept"));
+}
+
 function getVisibleActions(order: OrderRow, activeTab: OrderTab) {
-  const baseActions = (order.actions || [])
+  const baseActions = (isCreatorGiveOrder(order, activeTab) ? (order.actions || []).filter((a) => a !== "upload") : (order.actions || []))
     .filter((action) => KNOWN_ACTIONS.includes(action))
     .filter((action) => action !== "edit" || canEditOrderRow(order))
     .filter((action) => action !== "download_label" || (activeTab === "payables" && canShowDownloadLabel(order)));
 
   let finalActions = [...baseActions];
+  const pendingRequest = hasPendingDateChangeRequestForMe(order);
+
+  if (pendingRequest) {
+    if (finalActions.includes("accept") && !finalActions.includes("reject")) {
+      finalActions.push("reject");
+    }
+    finalActions = finalActions.filter((a) => a !== "preview");
+  } else {
+    if (activeTab === "payables") {
+      finalActions = finalActions.filter((a) => a !== "reject");
+    }
+    if (finalActions.includes("accept") && !finalActions.includes("request_date_change")) {
+      finalActions.push("request_date_change");
+    }
+  }
 
   if (activeTab === "receivables") {
     finalActions = finalActions.filter((action) => action !== "preview" && action !== "upload");
-  } else {
-    finalActions = finalActions.filter((action) => action !== "reject" || finalActions.includes("accept"));
   }
 
   if (finalActions.includes("edit") && !finalActions.includes("cancel")) {
@@ -153,7 +181,8 @@ function getActionLabel(action: string, order: OrderRow) {
   if (action === "pay") return "Pay Again";
   if (action === "download_label") return "Download Label";
   if (action === "upload") return String(raw.admin_review_status || "").toLowerCase() === "rejected" ? "Re-upload" : "Upload";
-  if (action === "accept") return "Accept";
+  if (action === "accept") return hasPendingDateChangeRequestForMe(order) ? "Review Request" : "Accept";
+  if (action === "request_date_change") return "Request Date Change";
   if (action === "reject") return "Reject";
   if (action === "preview") return "Preview";
   if (action === "edit") return "Edit";
@@ -168,7 +197,7 @@ function getActionStyle(action: string) {
   if (action === "accept" || action === "pay" || action === "upload") {
     return { button: styles.actionBtnPrimary, text: styles.actionBtnPrimaryText };
   }
-  if (action === "edit") {
+  if (action === "edit" || action === "request_date_change") {
     return { button: styles.actionBtnNeutral, text: styles.actionBtnNeutralText };
   }
   return { button: styles.actionBtnInfo, text: styles.actionBtnInfoText };
@@ -184,14 +213,18 @@ export default function OrdersTab() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Details modal state
-  const [detailsOrder, setDetailsOrder] = useState<OrderRow | null>(null);
-  const [detailsVisible, setDetailsVisible] = useState(false);
+  // Details/edit modal state — two independent slots, always mounted below
+  const [viewOrder, setViewOrder] = useState<OrderRow | null>(null);
+  const [editOrder, setEditOrder] = useState<OrderRow | null>(null);
+  const [dateRequestOrder, setDateRequestOrder] = useState<OrderRow | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
-  const openDetails = useCallback((order: OrderRow) => {
-    setDetailsOrder(order);
-    setDetailsVisible(true);
+  const openView = useCallback((order: OrderRow) => {
+    setViewOrder(order);
+  }, []);
+
+  const openEdit = useCallback((order: OrderRow) => {
+    setEditOrder(order);
   }, []);
 
   const fetchOrders = useCallback(async () => {
@@ -200,7 +233,7 @@ export default function OrdersTab() {
     try {
       const response = await axiosClient.get("/orders", {
         params: {
-          tab: activeTab, // "receivables" | "payables"
+          tab: activeTab,
           limit: 10,
           search: searchQuery || undefined,
           status: statusFilter !== "all" ? statusFilter : undefined,
@@ -208,7 +241,6 @@ export default function OrdersTab() {
       });
 
       const rawResponse = response.data;
-      console.log("RAW ORDERS RESPONSE:", JSON.stringify(rawResponse, null, 2));
       const list: any[] = Array.isArray(rawResponse)
         ? rawResponse
         : Array.isArray(rawResponse?.orders)
@@ -223,8 +255,6 @@ export default function OrdersTab() {
         const raw = o.rawData || {};
         const created = o.createdAt ? new Date(o.createdAt) : null;
 
-        // totalAmount already arrives pre-formatted as "₹ 20,000" — normalize spacing
-        // but fall back to computing it ourselves if it's ever missing.
         const totalAmount =
           typeof o.totalAmount === "string" && o.totalAmount.trim()
             ? o.totalAmount.replace("₹ ", "₹")
@@ -254,17 +284,7 @@ export default function OrdersTab() {
 
       setOrders(mapped);
     } catch (err: any) {
-      // No mock fallback — surface the real failure instead of hiding it.
       const status = err?.response?.status;
-      const url = err?.config?.baseURL
-        ? `${err.config.baseURL}${err.config.url}`
-        : err?.config?.url;
-      console.log("Failed to fetch orders from API.", {
-        url,
-        params: err?.config?.params,
-        status,
-        data: err?.response?.data,
-      });
       setOrders([]);
       setErrorMessage(
         status === 404
@@ -297,8 +317,13 @@ export default function OrdersTab() {
       const orderId = String(order.raw?.orderId || raw.id || order.id || "");
       const loadingKey = `${orderId}:${action}`;
 
-      if (action === "details" || action === "preview" || action === "edit" || action === "upload") {
-        openDetails(order);
+      if (action === "details" || action === "preview" || action === "upload") {
+        openView(order);
+        return;
+      }
+
+      if (action === "edit") {
+        openEdit(order);
         return;
       }
 
@@ -361,10 +386,19 @@ export default function OrdersTab() {
       };
 
       if (action === "accept") {
+        if (hasPendingDateChangeRequestForMe(order)) {
+          openView(order);
+          return;
+        }
         runConfirmedAction("Accept Order", "Do you want to accept this cheque pickup request?", async () => {
           const response = await axiosClient.post(`/orders/${orderId}/accept`);
           if (!response.data?.success) throw new Error(response.data?.message || "Failed to accept order.");
         });
+        return;
+      }
+
+      if (action === "request_date_change") {
+        setDateRequestOrder(order);
         return;
       }
 
@@ -404,7 +438,7 @@ export default function OrdersTab() {
         });
       }
     },
-    [openDetails, refreshAfterAction]
+    [openView, openEdit, refreshAfterAction]
   );
 
   const filtered =
@@ -618,11 +652,37 @@ export default function OrdersTab() {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* Order details modal (web-drawer equivalent) */}
+      {/* View + Edit modals — always mounted, toggled purely via `visible` */}
       <OrderDetailsModal
-        visible={detailsVisible}
-        onClose={() => setDetailsVisible(false)}
-        order={detailsOrder?.raw}
+        visible={!!viewOrder}
+        order={viewOrder?.raw}
+        cancelFeeAmount={undefined /* pass your fee config here if available */}
+        onClose={() => setViewOrder(null)}
+        onEditPress={() => {
+          const order = viewOrder;
+          setViewOrder(null);
+          if (order) setEditOrder(order);
+        }}
+      />
+
+      <EditOrderModal
+        key={editOrder?.id}
+        visible={!!editOrder}
+        order={editOrder?.raw}
+        onClose={() => setEditOrder(null)}
+        onSaved={() => {
+          setEditOrder(null);
+          refreshAfterAction();
+        }}
+      />
+      <DateRequestModal
+        visible={!!dateRequestOrder}
+        order={dateRequestOrder}
+        onClose={() => setDateRequestOrder(null)}
+        onSuccess={() => {
+          setDateRequestOrder(null);
+          refreshAfterAction();
+        }}
       />
     </View>
   );

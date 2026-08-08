@@ -21,6 +21,8 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { axiosClient, setActiveAccount } from "../../api/axios";
 import type { CollectionsBottomTabParamList } from "./CollectionsScreen";
 import { COLORS } from "../../constants/colors";
+import AddressFormModal from "../Profile/components/AddressFormModal";
+import type { AddressRecord } from "../Profile/api/addressApi";
 
 type PaymentType = "collect" | "give";
 type ChequePaymentTabRouteProp = RouteProp<CollectionsBottomTabParamList, "Cheque Payments">;
@@ -127,6 +129,32 @@ const getApiErrorMessage = (error: any, fallback: string) =>
 const parseAmountValue = (value: string) => {
   const amount = Number(String(value || "").replace(/,/g, ""));
   return Number.isFinite(amount) ? amount : 0;
+};
+
+const formatIndianNumber = (val: string): string => {
+  const num = val.replace(/,/g, "");
+  if (!num || isNaN(Number(num))) return val;
+  const [intPart, decPart] = num.split(".");
+  const lastThree = intPart.slice(-3);
+  const rest = intPart.slice(0, -3);
+  const formatted = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + (rest ? "," : "") + lastThree;
+  return decPart !== undefined ? formatted + "." + decPart : formatted;
+};
+
+const numberToWords = (num: number): string => {
+  if (num === 0) return "";
+  const ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+  const toWords = (n: number): string => {
+    if (n === 0) return "";
+    if (n < 20) return ones[n] + " ";
+    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 ? " " + ones[n % 10] : "") + " ";
+    if (n < 1000) return ones[Math.floor(n / 100)] + " Hundred " + toWords(n % 100);
+    if (n < 100000) return toWords(Math.floor(n / 1000)) + "Thousand " + toWords(n % 1000);
+    if (n < 10000000) return toWords(Math.floor(n / 100000)) + "Lakh " + toWords(n % 100000);
+    return toWords(Math.floor(n / 10000000)) + "Crore " + toWords(n % 10000000);
+  };
+  return toWords(Math.floor(num)).trim() + " Rupees Only";
 };
 
 const toDateOnly = (value: string) => {
@@ -334,6 +362,7 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
   const [fees, setFees] = useState<FeeStructure>(DEFAULT_FEES);
   const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   const [showBankDropdown, setShowBankDropdown] = useState(false);
+  const [openRowBankDropdown, setOpenRowBankDropdown] = useState<number | null>(null);
   const [pickupDate, setPickupDate] = useState("");
   const [chequeCount, setChequeCount] = useState(1);
   const [singleInvoice, setSingleInvoice] = useState<boolean>(false);
@@ -342,6 +371,12 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
   const [isCtmLoading, setIsCtmLoading] = useState(false);
   const [isCtmViewed, setIsCtmViewed] = useState(false);
   const [ctmAccessText, setCtmAccessText] = useState("");
+
+  // Address management states (for "give" type — user's own addresses)
+  const [savedAddresses, setSavedAddresses] = useState<AddressRecord[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | number | null>(null);
+  const [accountId, setAccountId] = useState("");
+  const [showAddressModal, setShowAddressModal] = useState(false);
 
   // Cheque image preview modal state
   const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
@@ -394,13 +429,22 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
           const user = account.user || profileData?.user || {};
           setCurrentUser(user);
           setProfileBanks(profileData?.banks || account.banks || []);
+          const accId = String(account.id || user.account_id || "");
+          setAccountId(accId);
           await setActiveAccount(
-            String(account.id || user.account_id || ""),
+            accId,
             String(user.Crego_Id || account.crego_id || "")
           );
 
-          const defaultAddress = (account.addresses || []).find((addr: any) => addr.is_default) || account.addresses?.[0];
-          setPickupAddress(formatAddress(defaultAddress) || formatAddress(user));
+          const addresses: AddressRecord[] = account.addresses || [];
+          setSavedAddresses(addresses);
+          const defaultAddress = addresses.find((addr) => addr.is_default) || addresses[0];
+          if (defaultAddress) {
+            setSelectedAddressId(defaultAddress.id);
+            setPickupAddress(formatAddress(defaultAddress));
+          } else {
+            setPickupAddress(formatAddress(user));
+          }
         }
 
         if (feesRes.status === "fulfilled") {
@@ -434,16 +478,58 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
     setShowBankDropdown(false);
   }, [type, selectedParty, profileBanks]);
 
-  useEffect(() => {
-    if (type === "collect") {
-      const defaultPartyAddress =
-        (selectedParty?.addresses || []).find((addr: any) => addr.is_default) ||
-        selectedParty?.addresses?.[0];
-      setPickupAddress(formatAddress(defaultPartyAddress) || formatAddress(selectedParty));
-      return;
+  const getDisplayAddresses = () => {
+    const combined: Array<{ id: string | number; label: string; text: string; is_default: boolean }> = [];
+    const targetUser = type === "collect" ? selectedParty : currentUser;
+    const addrs = type === "collect" ? (selectedParty?.addresses || []) : savedAddresses;
+
+    if (!targetUser) return combined;
+
+    const originalText = formatAddress(targetUser);
+    if (originalText) {
+      const isBusiness = targetUser.type === "business" || targetUser.account_type === "business" || targetUser.Gstin || targetUser.gstin;
+      const label = isBusiness 
+        ? `${targetUser.legalName || targetUser.businessName || targetUser.tradeName || "Business"} Address`
+        : "Default Address";
+
+      combined.push({
+        id: "primary",
+        label: label,
+        text: originalText,
+        is_default: false,
+      });
     }
 
-    setPickupAddress((prev) => prev || formatAddress(currentUser));
+    addrs.forEach((a: any) => {
+      const addrText = [
+        a.flat,
+        a.area,
+        a.city,
+        a.state ? `${a.state} - ${a.pincode}` : a.pincode,
+      ].filter(Boolean).join(", ");
+      
+      combined.push({
+        id: a.id,
+        label: a.label || "Address",
+        text: addrText,
+        is_default: a.is_default,
+      });
+    });
+
+    return combined;
+  };
+
+  useEffect(() => {
+    const addresses = getDisplayAddresses();
+    if (addresses.length > 0) {
+      const defaultAddr = addresses.find(a => a.is_default) || addresses[0];
+      setSelectedAddressId(defaultAddr.id);
+      setPickupAddress(defaultAddr.text);
+    } else {
+      setSelectedAddressId(null);
+      setPickupAddress("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, selectedParty, currentUser]);
 
   // Filter contacts as user types
@@ -687,6 +773,15 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
   const applyPickedDate = (date: Date, picker = activeDatePicker) => {
     if (!picker) return;
     const formatted = formatInputDate(date);
+
+    // Block weekends and national holidays for pickup dates
+    if (picker.type === "pickup" && isWeekendOrHoliday(formatted)) {
+      Alert.alert(
+        "Invalid Date",
+        "Pickup cannot be scheduled on Saturdays, Sundays, or national holidays. Please select a working day."
+      );
+      return;
+    }
 
     if (picker.type === "pickup") {
       setPickupDate(formatted);
@@ -1262,11 +1357,11 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
                   <Text style={[styles.tableColVal, { flex: 1, textAlign: "center" }]}>{idx + 1}</Text>
                   <TextInput
                     style={[styles.tableInput, { flex: 2.5 }]}
-                    placeholder="eg: 5000"
+                    placeholder="eg: 5,000"
                     keyboardType="numeric"
                     editable={unlocked}
-                    value={row.amount}
-                    onChangeText={(v) => handleChequeDataChange(idx, "amount", v)}
+                    value={row.amount ? formatIndianNumber(row.amount.replace(/,/g, "")) : ""}
+                    onChangeText={(v) => handleChequeDataChange(idx, "amount", v.replace(/,/g, ""))}
                   />
                   <TouchableOpacity
                     style={[styles.tableInput, { flex: 2.5 }, !unlocked && styles.cellDisabled]}
@@ -1305,6 +1400,11 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
                     onChangeText={(v) => handleChequeDataChange(idx, type === "give" ? "chequeNo" : "invoice", v)}
                   />
                 </View>
+                {unlocked && parseAmountValue(row.amount) > 0 ? (
+                  <Text style={styles.amountWordsText}>
+                    ₹ {formatIndianNumber(String(parseAmountValue(row.amount)))} — {numberToWords(parseAmountValue(row.amount))}
+                  </Text>
+                ) : null}
                 {!unlocked && idx > 0 ? (
                   <Text style={styles.lockedHint}>Complete Cheque #{idx} to unlock Cheque #{idx + 1}</Text>
                 ) : null}
@@ -1326,14 +1426,49 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
                       autoCapitalize="characters"
                       onChangeText={(v) => handleChequeDataChange(idx, "ifscCode", v.toUpperCase())}
                     />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Account Number"
-                      editable={unlocked}
-                      value={row.accountNumber}
-                      keyboardType="numeric"
-                      onChangeText={(v) => handleChequeDataChange(idx, "accountNumber", v)}
-                    />
+                    <TouchableOpacity
+                      style={[styles.input, { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }]}
+                      onPress={() => {
+                        if (unlocked) {
+                          setOpenRowBankDropdown(openRowBankDropdown === idx ? null : idx);
+                        }
+                      }}
+                      activeOpacity={unlocked ? 0.7 : 1}
+                    >
+                      <Text style={{ color: row.accountNumber ? "#1F2937" : "#9CA3AF", fontSize: 14 }}>
+                        {row.accountNumber || "Account Number"}
+                      </Text>
+                      <Text style={{ color: "#64748B", transform: [{ rotate: openRowBankDropdown === idx ? "180deg" : "0deg" }] }}>▼</Text>
+                    </TouchableOpacity>
+                    {openRowBankDropdown === idx && (
+                      <View style={[styles.dropdownList, { marginTop: 4, marginBottom: 10, borderWidth: 1, borderColor: "#E5E7EB" }]}>
+                        {bankAccounts.length === 0 ? (
+                          <Text style={{ padding: 12, color: "#9CA3AF" }}>No bank accounts found</Text>
+                        ) : (
+                          bankAccounts.map((bank) => {
+                            const bankId = getBankId(bank);
+                            const accNo = String(bank?.account_no || bank?.accountNo || bank?.account_number || "");
+                            const bankName = bank?.bank_name || bank?.bankName || "";
+                            const ifsc = String(bank?.ifsc_code || bank?.ifscCode || "");
+                            return (
+                              <TouchableOpacity
+                                key={bankId}
+                                style={styles.dropdownItem}
+                                onPress={() => {
+                                  handleChequeDataChange(idx, "accountNumber", accNo);
+                                  if (ifsc) {
+                                    handleChequeDataChange(idx, "ifscCode", ifsc.toUpperCase());
+                                  }
+                                  setOpenRowBankDropdown(null);
+                                }}
+                              >
+                                <Text style={styles.dropdownItemText}>{`${bankName} • ${accNo}`}</Text>
+                              </TouchableOpacity>
+                            );
+                          })
+                        )}
+                      </View>
+                    )}
                   </View>
                 );
               })
@@ -1345,22 +1480,110 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
           <Text style={styles.sectionHeader}>Pickup Address</Text>
           <Text style={styles.subtext}>Agent will pick up from this address</Text>
 
-          <View style={styles.addressCard}>
-            <View style={styles.radioChecked}>
-              <View style={styles.radioInner} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.addressHeaderLabel}>Default Address</Text>
-              <TextInput
-                style={[styles.input, styles.addressInput]}
-                multiline
-                value={pickupAddress}
-                onChangeText={setPickupAddress}
-                placeholder="Enter pickup address"
-              />
-            </View>
-          </View>
+          {(() => {
+            const displayAddresses = getDisplayAddresses();
+            if (displayAddresses.length > 0) {
+              return displayAddresses.map((addr) => {
+                const isSelected = selectedAddressId === addr.id;
+                return (
+                  <TouchableOpacity
+                    key={addr.id}
+                    style={[
+                      styles.addressCard,
+                      isSelected && styles.addressCardSelected,
+                    ]}
+                    onPress={() => {
+                      setSelectedAddressId(addr.id);
+                      setPickupAddress(addr.text);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.radioOuter, isSelected && styles.radioOuterActive]}>
+                      {isSelected && <View style={styles.radioInner} />}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 2 }}>
+                        <Text style={[styles.addressHeaderLabel, isSelected && { color: "#6D28D9" }]}>
+                          {addr.label}
+                        </Text>
+                        {addr.is_default && (
+                          <View style={styles.defaultBadge}>
+                            <Text style={styles.defaultBadgeText}>✓ Default</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.addressText}>{addr.text}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              });
+            }
+
+            // Fallback if no addresses exist
+            return (
+              <View style={[styles.addressCard, styles.addressCardSelected]}>
+                <View style={[styles.radioOuter, styles.radioOuterActive]}>
+                  <View style={styles.radioInner} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.addressHeaderLabel}>Pickup Address</Text>
+                  <TextInput
+                    style={[styles.input, styles.addressInput]}
+                    multiline
+                    value={pickupAddress}
+                    onChangeText={setPickupAddress}
+                    placeholder="Enter pickup address"
+                    editable={type === "give"}
+                  />
+                </View>
+              </View>
+            );
+          })()}
+
+          {/* Add New Address — only for "give" type */}
+          {type === "give" && (
+            <TouchableOpacity
+              style={styles.addAddressBtn}
+              onPress={() => setShowAddressModal(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.addAddressBtnText}>＋  Add New Address</Text>
+            </TouchableOpacity>
+          )}
         </View>
+
+        {/* Address Form Modal — only rendered for "give" type */}
+        {type === "give" && (
+          <AddressFormModal
+            visible={showAddressModal}
+            onClose={() => setShowAddressModal(false)}
+            onSaved={async () => {
+              try {
+                const res = await axiosClient.get("/auth/profile");
+                const account = res.data?.accounts?.[0] || {};
+                const addresses: AddressRecord[] = account.addresses || [];
+                setSavedAddresses(addresses);
+                const newDefault = addresses.find((a) => a.is_default) || addresses[addresses.length - 1];
+                if (newDefault) {
+                  setSelectedAddressId(newDefault.id);
+                  const addrText = [
+                    newDefault.flat,
+                    newDefault.area,
+                    newDefault.city,
+                    newDefault.state ? `${newDefault.state} - ${newDefault.pincode}` : newDefault.pincode,
+                  ].filter(Boolean).join(", ");
+                  setPickupAddress(addrText);
+                }
+              } catch {
+                // silently ignore
+              }
+              setShowAddressModal(false);
+            }}
+            existingAddresses={savedAddresses}
+            editingAddress={null}
+            accountId={accountId}
+          />
+        )}
 
         {/* Floating / Bottom Summary Panel */}
         <View style={styles.summaryPanel}>
@@ -1371,8 +1594,11 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
 
           <View style={styles.summaryRowItem}>
             <Text style={styles.summaryLabelText}>Total {type === "collect" ? "Receivable" : "Payable"} Amt.</Text>
-            <Text style={styles.summaryValueText}>₹{totalChequeAmount}</Text>
+            <Text style={styles.summaryValueText}>₹{formatIndianNumber(totalChequeAmount.toFixed(2))}</Text>
           </View>
+          {totalChequeAmount > 0 ? (
+            <Text style={styles.amountWordsSmall}>{numberToWords(totalChequeAmount)}</Text>
+          ) : null}
 
           <View style={styles.divider} />
 
@@ -1380,26 +1606,26 @@ export default function ChequePaymentTab({ route }: { route?: ChequePaymentTabRo
 
           <View style={styles.feeRow}>
             <Text style={styles.feeLabel}>Cheque Handling Fee</Text>
-            <Text style={styles.feeVal}>₹{handlingFee.toFixed(2)}</Text>
+            <Text style={styles.feeVal}>₹{formatIndianNumber(handlingFee.toFixed(2))}</Text>
           </View>
 
           {additionalCheques > 0 ? (
             <View style={styles.feeRow}>
               <Text style={styles.feeLabel}>Additional Cheques ({additionalCheques} x ₹{Number(fees.additional_cheque_fee || 0).toFixed(2)})</Text>
-              <Text style={styles.feeVal}>₹{deliveryFee.toFixed(2)}</Text>
+              <Text style={styles.feeVal}>₹{formatIndianNumber(deliveryFee.toFixed(2))}</Text>
             </View>
           ) : null}
 
           <View style={styles.feeRow}>
             <Text style={styles.feeLabel}>Platform Fee</Text>
-            <Text style={styles.feeVal}>₹{platformFee.toFixed(2)}</Text>
+            <Text style={styles.feeVal}>₹{formatIndianNumber(platformFee.toFixed(2))}</Text>
           </View>
 
           <View style={styles.divider} />
 
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Total Payable</Text>
-            <Text style={styles.totalVal}>₹{totalPayable.toFixed(2)}</Text>
+            <Text style={styles.totalVal}>₹{formatIndianNumber(totalPayable.toFixed(2))}</Text>
           </View>
 
           {/* Authorize Checkbox */}
@@ -2062,6 +2288,22 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     paddingHorizontal: 4,
   },
+  amountWordsText: {
+    fontSize: 10,
+    color: "#6B7280",
+    fontStyle: "italic",
+    marginTop: -2,
+    marginBottom: 6,
+    paddingHorizontal: 4,
+  },
+  amountWordsSmall: {
+    fontSize: 10,
+    color: "#6B7280",
+    fontStyle: "italic",
+    marginTop: -4,
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
   tableColVal: {
     fontSize: 12,
     fontWeight: "700",
@@ -2122,35 +2364,76 @@ const styles = StyleSheet.create({
   },
   addressCard: {
     flexDirection: "row",
-    backgroundColor: "#F0FDF4",
-    borderColor: "#4ADE80",
+    backgroundColor: "#F9FAFB",
+    borderColor: "#E5E7EB",
     borderWidth: 1.5,
     borderRadius: 10,
     padding: 12,
     gap: 10,
     alignItems: "flex-start",
+    marginBottom: 8,
   },
-  radioChecked: {
+  addressCardSelected: {
+    backgroundColor: "#F0FDF4",
+    borderColor: "#4ADE80",
+  },
+  radioOuter: {
     width: 16,
     height: 16,
     borderRadius: 8,
     borderWidth: 2,
-    borderColor: "#166534",
+    borderColor: "#9CA3AF",
     justifyContent: "center",
     alignItems: "center",
     marginTop: 2,
+  },
+  radioOuterActive: {
+    borderColor: "#16A34A",
   },
   radioInner: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#166534",
+    backgroundColor: "#16A34A",
   },
   addressHeaderLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#166534",
-    marginBottom: 4,
+    color: "#374151",
+    marginBottom: 2,
+  },
+  addressText: {
+    fontSize: 12,
+    color: "#4B5563",
+    lineHeight: 18,
+  },
+  defaultBadge: {
+    backgroundColor: "#DCFCE7",
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  defaultBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#15803D",
+  },
+  addAddressBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 4,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: "#6D28D9",
+    borderStyle: "dashed",
+    backgroundColor: "#F5F3FF",
+  },
+  addAddressBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#6D28D9",
   },
   addressBody: {
     fontSize: 11,

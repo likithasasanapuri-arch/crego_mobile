@@ -24,6 +24,29 @@ export const axiosClient = axios.create({
   timeout: 45000, // Match the web client so deployed API cold starts do not fail early.
 });
 
+const isFormDataPayload = (value: unknown): value is FormData => {
+  if (typeof FormData !== "undefined" && value instanceof FormData) return true;
+  return Object.prototype.toString.call(value) === "[object FormData]";
+};
+
+const removeContentTypeHeader = (headers: unknown) => {
+  if (!headers || typeof headers !== "object") return;
+
+  const maybeHeaders = headers as {
+    delete?: (name: string) => unknown;
+    [key: string]: unknown;
+  };
+
+  if (typeof maybeHeaders.delete === "function") {
+    maybeHeaders.delete("Content-Type");
+    maybeHeaders.delete("content-type");
+    return;
+  }
+
+  delete maybeHeaders["Content-Type"];
+  delete maybeHeaders["content-type"];
+};
+
 export async function setAuthToken(token: string | null): Promise<void> {
   memoryToken = token;
   try {
@@ -103,6 +126,10 @@ export async function getActiveCregoId(): Promise<string | null> {
 // Attach JWT token to requests
 axiosClient.interceptors.request.use(
   async (config) => {
+    if (isFormDataPayload(config.data)) {
+      removeContentTypeHeader(config.headers);
+    }
+
     const token = await getAuthToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;

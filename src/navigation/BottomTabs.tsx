@@ -1,6 +1,7 @@
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { Text, View, StyleSheet } from "react-native";
+import { View, StyleSheet } from "react-native";
+import { Home, User } from "lucide-react-native";
 import HomeScreen from "../screens/Home/HomeScreen";
 import ProfileScreen from "../screens/Profile/ProfileScreen";
 
@@ -21,15 +22,10 @@ export default function BottomTabs() {
         tabBarStyle: styles.tabBar,
         tabBarLabelStyle: styles.tabBarLabel,
         tabBarIcon: ({ focused, color }) => {
-          let icon = "";
-          if (route.name === "HomeTab") {
-            icon = focused ? "🏠" : "🏚️";
-          } else if (route.name === "ProfileTab") {
-            icon = focused ? "👤" : "👤";
-          }
+          const Icon = route.name === "HomeTab" ? Home : User;
           return (
             <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
-              <Text style={{ fontSize: 20, color }}>{icon}</Text>
+              <Icon size={20} color={color} />
             </View>
           );
         },

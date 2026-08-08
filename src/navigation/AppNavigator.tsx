@@ -8,7 +8,7 @@ import SignupOtpScreen from "../screens/Auth/SignupOtpScreen";
 import SignupPasswordScreen from "../screens/Auth/SignupPasswordScreen";
 import CollectionsScreen from "../screens/Collections/CollectionsScreen";
 import BottomTabs from "./BottomTabs";
-import PaymentMethodScreen from "../screens/Collections/Paymentmethodscreen";
+// import PaymentMethodScreen from "../screens/Collections/Paymentmethodscreen";
 import PaymentSuccessScreen from "../screens/Collections/Paymentsuccessscreen";
 
 export type RootStackParamList = {
@@ -56,7 +56,7 @@ export default function AppNavigator() {
         <Stack.Screen name="SignupPassword" component={SignupPasswordScreen} />
         <Stack.Screen name="Home" component={BottomTabs} />
         <Stack.Screen name="Collections" component={CollectionsScreen} />
-        <Stack.Screen name="PaymentMethod" component={PaymentMethodScreen} />
+        {/* <Stack.Screen name="PaymentMethod" component={PaymentMethodScreen} /> */}
        <Stack.Screen name="PaymentSuccess" component={PaymentSuccessScreen} />
       </Stack.Navigator>
     </NavigationContainer>

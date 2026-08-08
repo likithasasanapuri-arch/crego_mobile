@@ -52,11 +52,7 @@ function TopNav() {
         </View>
       </View>
 
-      {/* Location header */}
-      <View style={styles.locationHeader}>
-        <Text style={styles.locationIcon}>📍</Text>
-        <Text style={styles.locationText}>Deliver to Ravi - Mumbai 400001 ▾</Text>
-      </View>
+ 
 
       {/* Categories strip */}
       <View style={styles.categoriesStrip}>
