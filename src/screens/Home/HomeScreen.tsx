@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -8,7 +8,10 @@ import {
   StyleSheet,
   SafeAreaView,
   Alert,
+  Modal,
 } from "react-native";
+import Video from "react-native-video";
+import { X } from "lucide-react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RootStackParamList } from "../../navigation/AppNavigator";
@@ -80,7 +83,7 @@ function TopNav() {
 }
 
 function HeroSection() {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
 
   return (
     <View style={styles.heroSection}>
@@ -103,10 +106,37 @@ function HeroSection() {
 
       <TouchableOpacity
         style={styles.heroCta}
-        onPress={() => navigation.navigate("Collections")}
+        onPress={() => setIsGuideOpen(true)}
       >
         <Text style={styles.heroCtaText}>Get Our Guide</Text>
       </TouchableOpacity>
+
+      <Modal
+        visible={isGuideOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setIsGuideOpen(false)}
+      >
+        <View style={styles.guideModalBackdrop}>
+          <View style={styles.guideModalContent}>
+            <TouchableOpacity
+              accessibilityLabel="Close guide video"
+              onPress={() => setIsGuideOpen(false)}
+              style={styles.guideCloseButton}
+            >
+              <X color="#FFFFFF" size={22} />
+            </TouchableOpacity>
+            <Video
+              source={require("../../assets/videos/guidevideo.mp4")}
+              style={styles.guideVideo}
+              controls
+              paused={!isGuideOpen}
+              resizeMode="contain"
+              onEnd={() => setIsGuideOpen(false)}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -233,4 +263,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   heroCtaText: { color: "#fff", fontWeight: "700", fontSize: 14.5 },
+  guideModalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.88)",
+    justifyContent: "center",
+  },
+  guideModalContent: {
+    width: "100%",
+    aspectRatio: 16 / 9,
+    backgroundColor: "#000000",
+  },
+  guideVideo: { width: "100%", height: "100%" },
+  guideCloseButton: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    zIndex: 1,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(15,23,42,0.82)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

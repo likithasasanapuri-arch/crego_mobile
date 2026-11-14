@@ -7,7 +7,7 @@ import { colors } from "../../constants/colors";
 const checklist = [
   "Live Cheque Status Tracker",
   "Upcoming & Completed Deposits",
-  "Transaction Meter Score",
+  "Crego Meter Score",
   "Legal Case Updates",
   "All CREGO Services, One Place",
 ];

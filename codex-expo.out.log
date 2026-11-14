@@ -1,0 +1,10 @@
+
+> crego_mobile1@1.0.0 start
+> expo start --localhost --port 8082
+
+env: load .env
+env: export EXPO_PUBLIC_API_URL NEXT_PUBLIC_RAZORPAY_URL NEXT_PUBLIC_UPLOADS_URL
+Starting project at C:\Users\srake\Desktop\cergo\crego_full\crego_mobile
+Starting Metro Bundler
+Waiting on http://localhost:8082
+Logs for your project will appear below.

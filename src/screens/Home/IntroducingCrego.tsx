@@ -1,8 +1,13 @@
 import React from "react";
 import { View, Text, Image, TouchableOpacity, StyleSheet } from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { colors } from "../../constants/colors";
+import { RootStackParamList } from "../../navigation/AppNavigator";
 
 export default function IntroducingCrego() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+
   return (
     <View style={styles.section}>
       {/* Heading */}
@@ -29,7 +34,7 @@ export default function IntroducingCrego() {
           one trusted roof.
         </Text>
 
-        <TouchableOpacity style={styles.ctaBtn}>
+        <TouchableOpacity style={styles.ctaBtn} onPress={() => navigation.navigate("Collections")}>
           <Text style={styles.ctaText}>Try Now  ↗</Text>
         </TouchableOpacity>
 

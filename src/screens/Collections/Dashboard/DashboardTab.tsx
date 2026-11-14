@@ -6,6 +6,8 @@ import {
     Modal,
     StyleSheet,
     DeviceEventEmitter,
+    TouchableOpacity,
+    Alert,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { axiosClient, getApiUrl, getAuthToken, setActiveAccount } from '../../../api/axios';
@@ -23,12 +25,14 @@ import BarChart from './components/BarChart';
 import NotificationBanner from './components/NotificationBanner';
 import SearchToolbar from './components/SearchToolbar';
 import Pagination from './components/Pagination';
-// import EditOrderDrawer from './EditOrderDrawer'; // TODO: port separately as a bottom-sheet (e.g. @gorhom/bottom-sheet)
+import OrderDetailsModal from '../orders/OrderDetailsModal';
+import EditOrderModal from '../orders/EditOrderModal';
 // import MultiShopDashboard from './MultiShopDashboard'; // TODO: port separately
 
 import { ChecklistItem, DashboardDrawerMode, DashboardOrder } from './dashboard-types';
 import {
     canShowDashboardDownloadLabel,
+    getDashboardActionMode,
     getChartSeries,
     getDashboardRowActionState,
     getDateFilteredOrder,
@@ -38,6 +42,7 @@ import {
     safeParseDate,
     sortDashboardOrders,
     toIsoDate,
+    hasPendingDashboardDateChangeRequest,
 } from './dashboard-utils';
 import { COLORS, RADIUS } from '../../../constants/colors';
 
@@ -66,6 +71,10 @@ const DashboardScreen = () => {
     const [drawerOrder, setDrawerOrder] = useState<DashboardOrder | null>(null);
     const [drawerMode, setDrawerMode] = useState<DashboardDrawerMode>('view');
     const [multiShopView, setMultiShopView] = useState(false);
+
+    // Separate state slots for the two modal types — always mounted, toggled via these
+    const [viewOrder, setViewOrder] = useState<DashboardOrder | null>(null);
+    const [editOrder, setEditOrder] = useState<DashboardOrder | null>(null);
     const [dateRange] = useState({
         startDate: toIsoDate(new Date(Date.now() - 7 * 86400000)),
         endDate: toIsoDate(new Date(Date.now() + 180 * 86400000)),
@@ -409,32 +418,133 @@ const DashboardScreen = () => {
         refreshNotificationBadge();
     }, [refreshNotificationBadge]);
 
+    // Convert a DashboardOrder into the shape that OrderDetailsModal / EditOrderModal
+    // expect (same as what the Orders tab passes as order.raw).
+    const dashboardOrderToModalOrder = useCallback((order: DashboardOrder) => {
+        const raw = order.rawData || {};
+        return {
+            // Top-level fields consumed by the modals
+            orderId: order.orderId,
+            orderNum: order.orderNum,
+            orderType: order.orderType,
+            totalAmount: order.totalAmount,
+            numCheques: order.numCheques,
+            depositDate: order.depositDate,
+            chequeStage: order.chequeStage,
+            chequeStageLabel: order.chequeStage,
+            createdAt: raw.createdAt,
+            // Full rawData nested inside, exactly as OrderDetailsModal reads it
+            rawData: raw,
+        };
+    }, []);
+
     const handleViewDetails = (order: DashboardOrder, mode: DashboardDrawerMode = 'view') => {
         setIsExpanded(false);
         setBannerExpanded(false);
-        setDrawerOrder(order);
-        setDrawerMode(mode);
-        setDrawerOpen(true);
 
+        // Mark notification as read
         const orderId = order.orderId;
         const authToken = token;
-        if (!authToken || !orderId || !accountId) return;
+        if (authToken && orderId && accountId) {
+            fetch(`${API_URL}/orders/notifications/mark-read`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${authToken}`,
+                    'Content-Type': 'application/json',
+                    'x-crego-account-id': String(accountId || ''),
+                    'x-crego-id': String(user.Crego_Id || ''),
+                },
+                body: JSON.stringify({ orderId }),
+            })
+                .then(() => refreshNotificationBadge())
+                .catch(() => {});
+        }
 
-        fetch(`${API_URL}/orders/notifications/mark-read`, {
-            method: 'POST',
-            headers: {
-                Authorization: `Bearer ${authToken}`,
-                'Content-Type': 'application/json',
-                'x-crego-account-id': String(accountId || ''),
-                'x-crego-id': String(user.Crego_Id || ''),
-            },
-            body: JSON.stringify({ orderId }),
-        })
-            .then(() => refreshNotificationBadge())
-            .catch(() => {});
+        if (mode === 'edit') {
+            setEditOrder(order);
+        } else {
+            setViewOrder(order);
+            // Keep legacy drawer state in sync (used by handleDashboardAction routing)
+            setDrawerOrder(order);
+            setDrawerMode(mode);
+            setDrawerOpen(true);
+        }
     };
 
     const handleDashboardAction = async (order: DashboardOrder, action: string, mode: DashboardDrawerMode = 'view') => {
+        const orderId = order.orderId;
+        const raw = order.rawData || {};
+
+        const runConfirmedAction = (title: string, message: string, onConfirm: () => Promise<void>) => {
+            Alert.alert(title, message, [
+                { text: 'No', style: 'cancel' },
+                {
+                    text: 'Yes',
+                    style: action === 'cancel' || action === 'reject' ? 'destructive' : 'default',
+                    onPress: async () => {
+                        try {
+                            await onConfirm();
+                            refreshDashboardOrders();
+                        } catch (error: any) {
+                            Alert.alert(title, error.response?.data?.message || error.message || 'Action failed. Please try again.');
+                        }
+                    },
+                },
+            ]);
+        };
+
+        if (action === 'cancel') {
+            if (!orderId) return;
+            runConfirmedAction('Cancel Order', 'Do you want to cancel this order? This action cannot be undone.', async () => {
+                const response = await axiosClient.post(`/orders/${orderId}/cancel`, {
+                    reason: 'Cancelled from mobile app',
+                });
+                if (!response.data?.success) throw new Error(response.data?.message || 'Failed to cancel order.');
+            });
+            return;
+        }
+
+        if (action === 'accept') {
+            if (!orderId) return;
+            if (hasPendingDashboardDateChangeRequest(order, accountId)) {
+                handleViewDetails(order, 'details');
+                return;
+            }
+            runConfirmedAction('Accept Order', 'Do you want to accept this cheque pickup request?', async () => {
+                const response = await axiosClient.post(`/orders/${orderId}/accept`);
+                if (!response.data?.success) throw new Error(response.data?.message || 'Failed to accept order.');
+            });
+            return;
+        }
+
+        if (action === 'reject') {
+            if (!orderId) return;
+            runConfirmedAction('Reject Request', 'Do you want to reject this request?', async () => {
+                const response = await axiosClient.post(`/orders/${orderId}/reject-date-change`, {
+                    reason: 'Rejected from mobile app',
+                });
+                if (!response.data?.success) throw new Error(response.data?.message || 'Failed to reject request.');
+            });
+            return;
+        }
+
+        if (action === 'pay') {
+            if (!orderId) return;
+            const amount = Number(raw.total_payable || 0);
+            if (!amount) {
+                Alert.alert('Pay Again', 'This order does not have a valid payable amount.');
+                return;
+            }
+            runConfirmedAction('Pay Again', `Pay Rs ${amount.toFixed(2)} from your Crego wallet?`, async () => {
+                const response = await axiosClient.post('/payments/pay-with-wallet', {
+                    db_order_id: orderId,
+                    amount,
+                });
+                if (!response.data?.success) throw new Error(response.data?.message || 'Payment failed.');
+            });
+            return;
+        }
+
         if (action === 'download_label') {
             // NOTE: native file download requires expo-file-system + expo-sharing
             // (browser <a download> has no RN equivalent). Wire that up here.
@@ -518,12 +628,23 @@ const DashboardScreen = () => {
                                     const tab = order.orderType === 'send' ? 'payables' : 'receivables';
                                     const actionState = getDashboardRowActionState(order, tab, accountId);
                                     return (
-                                        <View key={`${order.orderId}-${i}`} style={styles.bannerRow}>
-                                            <Text style={styles.bannerCustomer}>{order.customerName}</Text>
-                                            <Text style={styles.bannerOrderNum}>
-                                                Order #{order.orderNum || order.orderId?.replace(/-/g, '').substring(0, 15).toUpperCase() || '-'}
-                                            </Text>
-                                        </View>
+                                        <TouchableOpacity
+                                            key={`${order.orderId}-${i}`}
+                                            style={styles.bannerRow}
+                                            activeOpacity={0.7}
+                                            onPress={() => handleViewDetails(order, getDashboardActionMode(
+                                                actionState.actions.includes('edit') ? 'edit' : 'details',
+                                                actionState
+                                            ))}
+                                        >
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.bannerCustomer}>{order.customerName}</Text>
+                                                <Text style={styles.bannerOrderNum}>
+                                                    Order #{order.orderNum || order.orderId?.replace(/-/g, '').substring(0, 15).toUpperCase() || '-'}
+                                                </Text>
+                                            </View>
+                                            <Text style={styles.bannerChevron}>›</Text>
+                                        </TouchableOpacity>
                                     );
                                 })}
                             </View>
@@ -633,15 +754,34 @@ const DashboardScreen = () => {
                 </View>
             </Modal>
 
-            {/* Edit Order Drawer — TODO: port as a bottom sheet, e.g. @gorhom/bottom-sheet,
-                using the same order/mode/onSave/onRefresh contract as the web EditOrderDrawer */}
-            {drawerOpen && (
-                <Modal visible={drawerOpen} animationType="slide" onRequestClose={() => setDrawerOpen(false)}>
-                    <View style={styles.center}>
-                        <Text>Order detail drawer for {drawerOrder?.customerName} goes here.</Text>
-                    </View>
-                </Modal>
-            )}
+            {/* View modal — always mounted, shown via viewOrder state */}
+            <OrderDetailsModal
+                visible={!!viewOrder}
+                order={viewOrder ? dashboardOrderToModalOrder(viewOrder) : null}
+                cancelFeeAmount={undefined}
+                onClose={() => {
+                    setViewOrder(null);
+                    setDrawerOpen(false);
+                }}
+                onEditPress={() => {
+                    const order = viewOrder;
+                    setViewOrder(null);
+                    setDrawerOpen(false);
+                    if (order) setEditOrder(order);
+                }}
+            />
+
+            {/* Edit modal — always mounted, shown via editOrder state */}
+            <EditOrderModal
+                key={editOrder?.orderId}
+                visible={!!editOrder}
+                order={editOrder ? dashboardOrderToModalOrder(editOrder) : null}
+                onClose={() => setEditOrder(null)}
+                onSaved={() => {
+                    setEditOrder(null);
+                    refreshDashboardOrders();
+                }}
+            />
         </View>
     );
 };
@@ -667,6 +807,8 @@ const styles = StyleSheet.create({
         marginTop: 8,
     },
     bannerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
         paddingHorizontal: 14,
         paddingVertical: 10,
         borderBottomWidth: 1,
@@ -674,6 +816,7 @@ const styles = StyleSheet.create({
     },
     bannerCustomer: { fontSize: 12, fontWeight: '600', color: COLORS.slate900 },
     bannerOrderNum: { fontSize: 11, color: COLORS.slate500 },
+    bannerChevron: { fontSize: 18, fontWeight: '700', color: '#EA580C', marginLeft: 8 },
     modalWrap: { flex: 1, backgroundColor: COLORS.slate50, paddingTop: 16 },
     modalHeaderRow: { paddingHorizontal: 16, marginBottom: 12 },
     modalTitle: { fontSize: 17, fontWeight: '700', color: COLORS.slate900 },

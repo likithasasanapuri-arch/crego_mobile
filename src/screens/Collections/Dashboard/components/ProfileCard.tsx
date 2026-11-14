@@ -126,18 +126,18 @@ const ProfileCard: React.FC<ProfileCardProps> = ({
 
                     <View style={styles.businessDetails}>
                         <View style={styles.nameRow}>
-                            <Text style={styles.businessName} numberOfLines={2}>
+                            <Text style={styles.businessName}>
                                 {loading ? 'Loading...' : gstin?.trade_name || gstin?.bussiness_name || user?.Name || '—'}
                             </Text>
                             <BadgeCheck size={14} color={COLORS.info} style={{ marginTop: 2 }} />
                         </View>
-                        <Text style={styles.gstInfo} numberOfLines={1}>
+                        <Text style={styles.gstInfo}>
                             {isBusiness
                                 ? `GSTIN: ${loading ? '...' : gstin?.gstin_number || 'Not Applicable'}`
                                 : `Aadhaar: ${loading ? '...' : user?.Aadhaar?.adhaar_no || 'Not Available'}`}
                         </Text>
                         <View style={styles.cregoBadge}>
-                            <Text style={styles.cregoBadgeText} numberOfLines={1}>
+                            <Text style={styles.cregoBadgeText}>
                                 CREGO ID : {loading ? '...' : formatCregoId(user?.Crego_Id) || '—'}
                             </Text>
                         </View>
@@ -233,10 +233,13 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    businessDetails: { alignItems: 'center', marginTop: 10 },
-    nameRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5, maxWidth: '100%', justifyContent: 'center' },
+    businessDetails: { alignItems: 'center', marginTop: 10, width: '100%' },
+    // No numberOfLines on the Text below (see JSX) means long names wrap onto
+    // multiple lines within the card's half-width instead of getting clipped
+    // with "...". Cards stay side by side; they just grow taller as needed.
+    nameRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5, width: '100%', justifyContent: 'center', paddingHorizontal: 4 },
     businessName: { fontSize: 13, fontWeight: '700', color: COLORS.slate900, textAlign: 'center', flexShrink: 1 },
-    gstInfo: { fontSize: 10, color: COLORS.slate500, marginTop: 3, textAlign: 'center' },
+    gstInfo: { fontSize: 10, color: COLORS.slate500, marginTop: 3, textAlign: 'center', paddingHorizontal: 4 },
     cregoBadge: {
         marginTop: 6,
         backgroundColor: COLORS.successBg,
@@ -245,7 +248,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8,
         maxWidth: '100%',
     },
-    cregoBadgeText: { fontSize: 10, fontWeight: '600', color: COLORS.green },
+    cregoBadgeText: { fontSize: 10, fontWeight: '600', color: COLORS.green, flexShrink: 1, textAlign: 'center' },
     sidePanel: {
         flex: 1,
         backgroundColor: COLORS.white,

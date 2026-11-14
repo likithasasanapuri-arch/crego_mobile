@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import { Alert, View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { TrendingUp, Gift, Heart, Crown, Scale, Leaf } from "lucide-react-native";
@@ -12,7 +12,7 @@ const solutions = [
     title: "Crego Collections",
     description:
       "Give credit. Never lose it. Cheque pickup, on-time deposits, proactive follow-ups, and SAMA legal support if payments fail.",
-    route: "Collections" as const,
+    route: "CollectionsLanding" as const,
   },
   {
     Icon: Gift,
@@ -69,7 +69,12 @@ export default function JoinCregoWorld() {
             style={styles.card}
             activeOpacity={route ? 0.7 : 1}
             onPress={() => {
-              if (route) navigation.navigate(route);
+              if (route) {
+                navigation.navigate(route);
+                return;
+              }
+
+              Alert.alert("Coming Soon", "This Crego solution is currently under development.");
             }}
           >
             <View style={styles.iconWrap}>

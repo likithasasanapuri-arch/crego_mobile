@@ -1,7 +1,10 @@
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import Svg, { Path } from "react-native-svg";
 import { Gauge, MessageCircle, User } from "lucide-react-native";
+import { RootStackParamList } from "../../navigation/AppNavigator";
 import { colors } from "../../constants/colors";
 
 const features = [
@@ -66,6 +69,8 @@ function CreditGauge() {
 }
 
 export default function ScoresToEnhanceTrust() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+
   return (
     <View style={styles.section}>
       <CreditGauge />
@@ -91,7 +96,7 @@ export default function ScoresToEnhanceTrust() {
           ))}
         </View>
 
-        <TouchableOpacity style={styles.ctaBtn}>
+        <TouchableOpacity style={styles.ctaBtn} onPress={() => navigation.navigate("CregoScore")}>
           <Text style={styles.ctaText}>Learn More</Text>
         </TouchableOpacity>
       </View>
